@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Logo, Field, inputCls, useToast } from "../components/ui";
-import { addUser, getUserByEmail, randomAccountNumber, setSession, COUNTRIES, type User } from "../lib/store";
+import { addUser, getUserByEmail, randomAccountNumber, refreshStoreFromDatabase, setSession, COUNTRIES, type User } from "../lib/store";
 
 const EMPLOYMENT = ["employed", "self_employed", "unemployed", "student", "retired", "other"];
 const GENDERS = [
@@ -48,45 +48,45 @@ export default function Signup() {
     return Object.keys(e).length === 0;
   };
 
-  const submit = (ev: React.FormEvent) => {
+  const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    if (!validate()) {
-      toast("Please fix the highlighted fields", "error");
-      return;
-    }
     setBusy(true);
-    setTimeout(() => {
-      try {
-        const user: User = {
-          id: `user-${Date.now()}`,
-          email: f.email.trim(),
-          password: f.password,
-          firstName: f.firstName.trim(),
-          middleName: f.middleName.trim(),
-          lastName: f.lastName.trim(),
-          dateOfBirth: f.dateOfBirth,
-          gender: f.gender,
-          phoneNumber: f.phoneNumber.trim(),
-          address: { street: f.street.trim(), city: f.city.trim(), state: f.state.trim(), postalCode: f.postalCode.trim(), country: f.country },
-          employmentStatus: f.employmentStatus,
-          occupation: f.occupation.trim(),
-          role: "user",
-          accountNumber: randomAccountNumber(),
-          balance: 0,
-          status: "active",
-          verification: { status: "unverified" },
-          createdAt: new Date().toISOString(),
-        };
-        addUser(user);
-        setSession(user);
-        toast("Account created! Upload a valid ID (passport, driver’s license, or national ID / SSN) to verify your account.");
-        nav("/dashboard", { replace: true });
-      } catch {
-        toast("Failed to create account. Please try again.", "error");
-      } finally {
-        setBusy(false);
+    try {
+      await refreshStoreFromDatabase();
+      if (!validate()) {
+        toast("Please fix the highlighted fields", "error");
+        return;
       }
-    }, 700);
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      const user: User = {
+        id: `user-${Date.now()}`,
+        email: f.email.trim(),
+        password: f.password,
+        firstName: f.firstName.trim(),
+        middleName: f.middleName.trim(),
+        lastName: f.lastName.trim(),
+        dateOfBirth: f.dateOfBirth,
+        gender: f.gender,
+        phoneNumber: f.phoneNumber.trim(),
+        address: { street: f.street.trim(), city: f.city.trim(), state: f.state.trim(), postalCode: f.postalCode.trim(), country: f.country },
+        employmentStatus: f.employmentStatus,
+        occupation: f.occupation.trim(),
+        role: "user",
+        accountNumber: randomAccountNumber(),
+        balance: 0,
+        status: "active",
+        verification: { status: "unverified" },
+        createdAt: new Date().toISOString(),
+      };
+      addUser(user);
+      setSession(user);
+      toast("Account created! Upload a valid ID (passport, driver’s license, or national ID / SSN) to verify your account.");
+      nav("/dashboard", { replace: true });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Failed to create account. Please try again.", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (

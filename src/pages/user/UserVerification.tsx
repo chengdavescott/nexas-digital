@@ -63,12 +63,16 @@ export default function UserVerification({ user, refresh }: { user: User; refres
       toast("Upload a JPG, PNG, WEBP, or PDF identification document", "error");
       return;
     }
-    const url = await fileToDataUrl(f);
-    if (kind === "id") { setIdImage(url); setIdName(f.name); toast(f.type === "application/pdf" ? "PDF ID document uploaded" : "ID document file uploaded"); }
-    else { setPhoto(url); toast("Profile Photo Uploaded"); }
+    try {
+      const url = await fileToDataUrl(f);
+      if (kind === "id") { setIdImage(url); setIdName(f.name); toast(f.type === "application/pdf" ? "PDF ID document uploaded" : "ID document file uploaded"); }
+      else { setPhoto(url); toast("Profile Photo Uploaded"); }
+    } catch {
+      toast("Unable to read the selected file. Please try another file.", "error");
+    }
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!docType) return toast("Please select an identification document type", "error");
     if (!docNumber.trim()) return toast("Please enter a valid identification number", "error");
     if (!nationality) return toast("Please select your nationality", "error");
@@ -81,27 +85,25 @@ export default function UserVerification({ user, refresh }: { user: User; refres
     if (!photo) return toast("Please upload a clear profile photo / selfie for identity matching", "error");
     if (!confirm) return toast("You must confirm that your details and documents are accurate", "error");
     setBusy(true);
-    setTimeout(() => {
-      try {
-        const payload: Verification = {
-          status: "pending",
-          idDocumentType: docType,
-          idDocumentNumber: docNumber.trim(),
-          nationality, dateOfBirth: dob, employmentStatus: employment,
-          occupation: occupation.trim(),
-          address: { street: street.trim(), city: city.trim(), state: state.trim(), postalCode: postal.trim(), country },
-          idDocumentImage: idImage,
-          profilePhoto: photo,
-        };
-        submitVerification(user.id, payload);
-        refresh();
-        toast("Identity verification submitted for admin review. Documents submitted. Banking stays locked until an admin approves your ID.");
-      } catch {
-        toast("Failed to submit verification. Please try again.", "error");
-      } finally {
-        setBusy(false);
-      }
-    }, 800);
+    try {
+      const payload: Verification = {
+        status: "pending",
+        idDocumentType: docType,
+        idDocumentNumber: docNumber.trim(),
+        nationality, dateOfBirth: dob, employmentStatus: employment,
+        occupation: occupation.trim(),
+        address: { street: street.trim(), city: city.trim(), state: state.trim(), postalCode: postal.trim(), country },
+        idDocumentImage: idImage,
+        profilePhoto: photo,
+      };
+      await submitVerification(user.id, payload);
+      refresh();
+      toast("Identity verification submitted for admin review. Documents submitted. Banking stays locked until an admin approves your ID.");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Failed to submit verification. Please try again.", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   // ── status screens ──

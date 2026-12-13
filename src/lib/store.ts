@@ -117,6 +117,7 @@ export interface CryptoDeposit {
 
 // ── storage keys ──────────────────────────────────────────────
 const K_USERS = "nexasdigital_users";
+const K_DELETED_USER_IDS = "nexasdigital_deleted_user_ids";
 const K_TXS = "nexasdigital_transactions";
 const K_SESSION = "nexasdigital_current_user";
 const K_DEPOSITS = "nexasdigital_crypto_deposits";
@@ -164,6 +165,7 @@ function write(key: string, value: unknown) {
 
 const remoteKeyByLocalKey: Record<string, string> = {
   [K_USERS]: "users",
+  [K_DELETED_USER_IDS]: "deletedUserIds",
   [K_TXS]: "transactions",
   [K_DEPOSITS]: "deposits",
   [K_WALLETS]: "walletRequests",
@@ -173,17 +175,18 @@ const remoteKeyByLocalKey: Record<string, string> = {
 let remoteHydrated = false;
 let remoteHydrationPromise: Promise<void> | null = null;
 
-async function persistStoreKey(key: string, data: unknown) {
+async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
   const storeKey = remoteKeyByLocalKey[key];
-  if (!storeKey || typeof window === "undefined") return;
+  if (!storeKey || typeof window === "undefined") return false;
   try {
-    await fetch("/api/store", {
+    const response = await fetch("/api/store", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ storeKey, data }),
     });
+    return response.ok;
   } catch {
-    // Local state remains available when the API is temporarily unreachable.
+    return false;
   }
 }
 
@@ -192,15 +195,34 @@ async function fetchStoreFromDatabase() {
   if (!response.ok) throw new Error("Unable to load the shared store");
   const entries = (await response.json() as { entries?: Array<{ storeKey: string; data: unknown }> }).entries ?? [];
   const remoteKeys = new Set(entries.map((entry) => entry.storeKey));
+  const deletedUserIds = new Set(read<string[]>(K_DELETED_USER_IDS, []));
+  const remoteDeletedUserIds = entries.find((entry) => entry.storeKey === "deletedUserIds")?.data;
+  if (Array.isArray(remoteDeletedUserIds)) {
+    for (const id of remoteDeletedUserIds) {
+      if (typeof id === "string") deletedUserIds.add(id);
+    }
+  }
+  const deletedIds = [...deletedUserIds];
+  localStorage.setItem(K_DELETED_USER_IDS, JSON.stringify(deletedIds));
+  const session = read<User | null>(K_SESSION, null);
+  if (session && deletedUserIds.has(session.id)) localStorage.removeItem(K_SESSION);
+  if (
+    !remoteKeys.has("deletedUserIds") ||
+    JSON.stringify(remoteDeletedUserIds) !== JSON.stringify(deletedIds)
+  ) {
+    void persistStoreKey(K_DELETED_USER_IDS, deletedIds);
+  }
+
   for (const entry of entries) {
     const localKey = Object.keys(remoteKeyByLocalKey).find((key) => remoteKeyByLocalKey[key] === entry.storeKey);
     if (!localKey || entry.data === undefined) continue;
+    if (localKey === K_DELETED_USER_IDS) continue;
 
     // Keep locally registered members when the shared database contains an older snapshot.
     // This prevents hydration from erasing a just-created account before login.
     if (localKey === K_USERS && Array.isArray(entry.data)) {
-      const remoteUsers = entry.data as User[];
-      const localUsers = read<User[]>(K_USERS, []);
+      const remoteUsers = (entry.data as User[]).filter((user) => !deletedUserIds.has(user.id));
+      const localUsers = read<User[]>(K_USERS, []).filter((user) => !deletedUserIds.has(user.id));
       const mergedUsers = [...remoteUsers];
       for (const localUser of localUsers) {
         const existingIndex = mergedUsers.findIndex(
@@ -212,6 +234,9 @@ async function fetchStoreFromDatabase() {
         if (existingIndex === -1) mergedUsers.push(localUser);
       }
       localStorage.setItem(localKey, JSON.stringify(mergedUsers));
+      if ((entry.data as User[]).some((user) => deletedUserIds.has(user.id))) {
+        void persistStoreKey(K_USERS, mergedUsers);
+      }
     } else {
       localStorage.setItem(localKey, JSON.stringify(entry.data));
     }
@@ -222,7 +247,16 @@ async function fetchStoreFromDatabase() {
   for (const [localKey, storeKey] of Object.entries(remoteKeyByLocalKey)) {
     if (!remoteKeys.has(storeKey)) {
       const localData = localStorage.getItem(localKey);
-      if (localData) void persistStoreKey(localKey, JSON.parse(localData));
+      if (localData) {
+        const data = JSON.parse(localData);
+        if (localKey === K_USERS && Array.isArray(data)) {
+          const activeUsers = (data as User[]).filter((user) => !deletedUserIds.has(user.id));
+          localStorage.setItem(localKey, JSON.stringify(activeUsers));
+          void persistStoreKey(localKey, activeUsers);
+        } else {
+          void persistStoreKey(localKey, data);
+        }
+      }
     }
   }
 }
@@ -448,6 +482,7 @@ function seedTransactions(): Transaction[] {
 // ── bootstrap ─────────────────────────────────────────────────
 export function initStore() {
   if (!localStorage.getItem(K_USERS)) localStorage.setItem(K_USERS, JSON.stringify(seedUsers()));
+  if (!localStorage.getItem(K_DELETED_USER_IDS)) localStorage.setItem(K_DELETED_USER_IDS, JSON.stringify([]));
   if (!localStorage.getItem(K_TXS)) localStorage.setItem(K_TXS, JSON.stringify(seedTransactions()));
   if (!localStorage.getItem(K_DEPOSITS)) localStorage.setItem(K_DEPOSITS, JSON.stringify([]));
   if (!localStorage.getItem(K_WALLETS)) localStorage.setItem(K_WALLETS, JSON.stringify([]));
@@ -541,9 +576,15 @@ export function getUserDeleteBlockReason(id: string): string | null {
 }
 
 /** Delete a zero-balance profile while retaining its transaction and deposit history. */
-export function deleteUser(id: string) {
+export async function deleteUser(id: string) {
   const blockReason = getUserDeleteBlockReason(id);
   if (blockReason) throw new Error(blockReason);
+
+  const deletedUserIds = new Set(read<string[]>(K_DELETED_USER_IDS, []));
+  deletedUserIds.add(id);
+  const deletedIds = [...deletedUserIds];
+  localStorage.setItem(K_DELETED_USER_IDS, JSON.stringify(deletedIds));
+  await persistStoreKey(K_DELETED_USER_IDS, deletedIds);
   saveUsers(getUsers().filter((user) => user.id !== id));
 }
 
@@ -881,23 +922,27 @@ export function reviewDeposit(id: string, approve: boolean, adminNote?: string) 
 }
 
 // ── verification ──────────────────────────────────────────────
-export function submitVerification(userId: string, v: Verification) {
+export async function submitVerification(userId: string, v: Verification) {
   const u = getUserById(userId);
   if (!u) throw new Error("User not found");
-  return updateUser(userId, {
+  const updated = updateUser(userId, {
     verification: { ...v, status: "pending", submittedAt: new Date().toISOString(), adminNote: undefined, reviewedAt: undefined },
   });
+  if (!await persistStoreKey(K_USERS, getUsers())) {
+    throw new Error("Your verification could not be saved to the shared account store. Please try again.");
+  }
+  return updated;
 }
 
-export function reviewVerification(userId: string, approve: boolean, adminNote?: string) {
+export async function reviewVerification(userId: string, approve: boolean, adminNote?: string) {
   const u = getUserById(userId);
   if (!u) throw new Error("User not found");
   if (u.verification.status !== "pending") throw new Error("Verification has already been reviewed");
   if (!approve && !adminNote?.trim()) throw new Error("A decline reason is required");
 
   const reviewedAt = new Date().toISOString();
-  return updateUser(userId, {
-    status: approve ? "active" : "inactive",
+  const updated = updateUser(userId, {
+    status: "active",
     verification: {
       ...u.verification,
       status: approve ? "verified" : "declined",
@@ -905,6 +950,10 @@ export function reviewVerification(userId: string, approve: boolean, adminNote?:
       reviewedAt,
     },
   });
+  if (!await persistStoreKey(K_USERS, getUsers())) {
+    throw new Error("The verification decision could not be saved to the shared account store. Please try again.");
+  }
+  return updated;
 }
 
 // ── account helpers ───────────────────────────────────────────

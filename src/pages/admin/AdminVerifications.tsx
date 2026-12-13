@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, XCircle, Eye, FileText, ExternalLink, ShieldCheck } from "lucide-react";
 import type { User } from "../../lib/store";
-import { getUsers, reviewVerification, fullName, fmtDate, issueVirtualCard } from "../../lib/store";
+import { getUsers, reviewVerification, fullName, fmtDate, issueVirtualCard, refreshStoreFromDatabase } from "../../lib/store";
 import { SectionTitle, StatusBadge, EmptyState, Modal, PrimaryBtn, Field, inputCls, useToast } from "../../components/ui";
 
 export default function AdminVerifications({ refreshAll }: { refreshAll: () => void }) {
@@ -9,6 +9,24 @@ export default function AdminVerifications({ refreshAll }: { refreshAll: () => v
   const [tick, setTick] = useState(0);
   const [review, setReview] = useState<User | null>(null);
   const [history, setHistory] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    const syncVerifications = async () => {
+      try {
+        await refreshStoreFromDatabase();
+        if (mounted) setTick((current) => current + 1);
+      } catch {
+        // Keep the current list visible while the shared store is unavailable.
+      }
+    };
+    void syncVerifications();
+    const timer = window.setInterval(syncVerifications, 5000);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const pending = useMemo(() =>
     getUsers().filter((u) => u.role !== "admin" && u.verification.status === "pending")
@@ -119,24 +137,22 @@ function ReviewModal({ user, onClose, onDone, onError }: { user: User; onClose: 
   const isImg = !!v.idDocumentImage?.startsWith("data:image");
   const readonly = v.status !== "pending";
 
-  const decide = (approve: boolean) => {
+  const decide = async (approve: boolean) => {
     if (!approve && !note.trim()) return onError("Review notes are required for decline");
     if (approve && !checked) return onError("Please confirm you have reviewed the uploaded ID image first");
     if (approve && !v.idDocumentImage) return onError("Missing ID image — decline and request a resubmission");
     setBusy(approve ? "approve" : "decline");
-    setTimeout(() => {
-      try {
-        reviewVerification(user.id, approve, note.trim() || undefined);
-        if (approve && !user.virtualCard) {
-          try { issueVirtualCard(user.id); } catch { /* non-fatal */ }
-        }
-        onDone(approve ? "Verification approved — card issued & banking unlocked" : "Verification declined");
-      } catch {
-        onError(approve ? "Approval failed" : "Rejection failed");
-      } finally {
-        setBusy(null);
+    try {
+      await reviewVerification(user.id, approve, note.trim() || undefined);
+      if (approve && !user.virtualCard) {
+        try { issueVirtualCard(user.id); } catch { /* non-fatal */ }
       }
-    }, 600);
+      onDone(approve ? "Verification approved — card issued & banking unlocked" : "Verification declined");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : (approve ? "Approval failed" : "Rejection failed"));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const rows: [string, string][] = [

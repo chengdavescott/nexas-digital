@@ -181,11 +181,11 @@ function DeleteUserModal({ user, onClose, onDone }: { user: User; onClose: () =>
   const blockReason = getUserDeleteBlockReason(user.id);
   const accountType = user.role === "admin" ? "administrator" : "client account";
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (blockReason) return;
     try {
-      deleteUser(user.id);
-      toast(`${fullName(user)} was deleted`);
+      await deleteUser(user.id);
+      toast(`${fullName(user)} was deleted; the email is available for new sign-up`);
       onDone();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Unable to delete this account", "error");
@@ -202,7 +202,7 @@ function DeleteUserModal({ user, onClose, onDone }: { user: User; onClose: () =>
         <div className="rounded-xl border border-rose-400/25 bg-rose-500/8 px-4 py-3 text-sm text-rose-100" role="note">
           <p className="font-bold">This action cannot be undone.</p>
           <p className="mt-1 text-rose-100/80">
-            The {accountType} profile and sign-in will be removed. Transaction and reviewed deposit history will remain in the ledger.
+            The {accountType} profile and sign-in will be removed, and the email can be used for a new sign-up. Transaction and reviewed deposit history will remain in the ledger.
           </p>
         </div>
         {blockReason && (
