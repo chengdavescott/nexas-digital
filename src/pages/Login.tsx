@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Eye, EyeOff, Lock, ShieldCheck, Fingerprint } from "lucide-react";
 import { Logo, useToast } from "../components/ui";
-import { hydrateStoreFromDatabase, login, resetPassword } from "../lib/store";
+import { login, refreshStoreFromDatabase, resetPassword } from "../lib/store";
 
 export default function Login() {
   const nav = useNavigate();
@@ -21,8 +21,13 @@ export default function Login() {
     if (!password) return toast("Enter your password", "error");
     setBusy(true);
     try {
-      await hydrateStoreFromDatabase();
-      const u = login(email, password);
+      let u;
+      try {
+        u = login(email, password);
+      } catch {
+        await refreshStoreFromDatabase();
+        u = login(email, password);
+      }
       toast(`Welcome back, ${u.firstName}! Login successful!`);
       nav(u.role === "admin" ? "/admin" : "/dashboard", { replace: true });
     } catch (err) {
@@ -32,12 +37,13 @@ export default function Login() {
     }
   };
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return toast("Enter the email address on your account", "error");
     if (resetPasswordValue.length < 8) return toast("Password must be at least 8 characters", "error");
     if (resetPasswordValue !== resetConfirmation) return toast("Passwords do not match", "error");
     try {
+      await refreshStoreFromDatabase();
       resetPassword(email, resetPasswordValue);
       setPassword("");
       setResetPasswordValue("");

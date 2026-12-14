@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { ArrowLeft, Eye, EyeOff, ShieldCheck, KeyRound, Lock } from "lucide-react";
 import { Logo, useToast } from "../components/ui";
-import { login, logout } from "../lib/store";
+import { login, logout, refreshStoreFromDatabase } from "../lib/store";
 
 export default function AdminLogin() {
   const nav = useNavigate();
@@ -12,28 +12,31 @@ export default function AdminLogin() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return toast("Please enter a valid email address", "error");
     if (!password) return toast("Enter your password", "error");
     setBusy(true);
-    setTimeout(() => {
+    try {
+      let u;
       try {
-        const u = login(email.trim(), password);
-        if (u.role !== "admin") {
-          // signed in as non-admin — bounce back out
-          logout();
-          toast("Access denied: administrator credentials required.", "error");
-          return;
-        }
-        toast(`Welcome back, ${u.firstName}. Admin portal unlocked.`);
-        nav("/admin", { replace: true });
-      } catch (err) {
-        toast(err instanceof Error ? err.message : "An error occurred during login", "error");
-      } finally {
-        setBusy(false);
+        u = login(email.trim(), password);
+      } catch {
+        await refreshStoreFromDatabase();
+        u = login(email.trim(), password);
       }
-    }, 600);
+      if (u.role !== "admin") {
+        logout();
+        toast("Access denied: administrator credentials required.", "error");
+        return;
+      }
+      toast(`Welcome back, ${u.firstName}. Admin portal unlocked.`);
+      nav("/admin", { replace: true });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "An error occurred during login", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
