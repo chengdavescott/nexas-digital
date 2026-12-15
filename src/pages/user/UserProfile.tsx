@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { User as UserIcon, Save, Lock, Eye, EyeOff } from "lucide-react";
 import type { User } from "../../lib/store";
-import { fullName, updateUser, fmtDate, COUNTRIES } from "../../lib/store";
+import { fullName, updateUser, COUNTRIES } from "../../lib/store";
 import { SectionTitle, Field, inputCls, PrimaryBtn, StatusBadge, useToast } from "../../components/ui";
 
 export default function UserProfile({ user, refresh }: { user: User; refresh: () => void }) {
@@ -61,6 +61,7 @@ export default function UserProfile({ user, refresh }: { user: User; refresh: ()
         <div className="min-w-0 flex-1">
           <p className="text-lg font-extrabold text-white">{fullName(user)}</p>
           <p className="text-sm text-slate-400">{user.email} · <span className="font-mono">{user.accountNumber}</span></p>
+          <p className="mt-1 text-sm text-slate-400">Date of birth · {user.dateOfBirth ? new Date(`${user.dateOfBirth}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—"}</p>
         </div>
       </div>
 
