@@ -265,14 +265,27 @@ export function hydrateStoreFromDatabase() {
   if (remoteHydrated) return Promise.resolve();
   if (remoteHydrationPromise) return remoteHydrationPromise;
   remoteHydrationPromise = fetchStoreFromDatabase()
-    .then(() => { remoteHydrated = true; })
-    .catch(() => { remoteHydrated = true; });
+    .then(() => {
+      initStore();
+      remoteHydrated = true;
+    })
+    .catch(() => {
+      initStore();
+      remoteHydrated = true;
+    });
   return remoteHydrationPromise;
 }
 
 /** Refreshes shared data so admin screens can see registrations from other browsers. */
 export async function refreshStoreFromDatabase() {
-  await fetchStoreFromDatabase();
+  try {
+    await fetchStoreFromDatabase();
+  } catch {
+    // Shared storage may be unavailable in local development. The local store
+    // remains usable and initStore restores the built-in administrator account.
+  } finally {
+    initStore();
+  }
   window.dispatchEvent(new Event("nexas-store-hydrated"));
 }
 
@@ -610,7 +623,8 @@ export function login(identifier: string, password: string): User {
   const user = getUsers().find(
     (candidate) =>
       candidate.email.trim().toLowerCase() === normalizedIdentifier ||
-      candidate.id.trim().toLowerCase() === normalizedIdentifier,
+      candidate.id.trim().toLowerCase() === normalizedIdentifier ||
+      candidate.accountNumber.trim().toLowerCase() === normalizedIdentifier,
   );
   if (!user || user.password !== password) throw new Error("Invalid user ID/email or password");
   if (user.status !== "active") throw new Error("Account is inactive. Please contact support.");
