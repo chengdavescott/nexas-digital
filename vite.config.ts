@@ -23,7 +23,7 @@ export default defineConfig(async ({ mode }) => {
     plugins,
     envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     server: {
-      allowedHosts: ['sb-2uau5qeervgr.vercel.run', 'sb-xy48kh5ju5mh.vercel.run'],
+      allowedHosts: ['sb-2uau5qeervgr.vercel.run'],
     },
     define: processEnvDefines,
   };
