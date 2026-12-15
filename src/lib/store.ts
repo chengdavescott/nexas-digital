@@ -626,7 +626,9 @@ export function login(identifier: string, password: string): User {
       candidate.id.trim().toLowerCase() === normalizedIdentifier ||
       candidate.accountNumber.trim().toLowerCase() === normalizedIdentifier,
   );
-  if (!user || user.password !== password) throw new Error("Invalid user ID/email or password");
+  if (!user || user.password !== password) {
+    throw new Error("Unable to sign in. Check your credentials and try again.");
+  }
   if (user.status !== "active") throw new Error("Account is inactive. Please contact support.");
   setSession(user);
   return user;

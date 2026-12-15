@@ -6,7 +6,7 @@ import {
   Building2, Fingerprint, BadgeCheck, Headset, Menu, X, ChevronRight,
 } from "lucide-react";
 import { Logo, useToast } from "../components/ui";
-import { login, initStore } from "../lib/store";
+import { login, initStore, refreshStoreFromDatabase } from "../lib/store";
 
 initStore();
 
@@ -89,24 +89,28 @@ function LoginCard() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
       toast("Enter your email and password", "error");
       return;
     }
     setBusy(true);
-    setTimeout(() => {
+    try {
+      let u;
       try {
-        const u = login(email.trim(), password);
-        toast(`Welcome back, ${u.firstName}! Login successful!`);
-        nav(u.role === "admin" ? "/admin" : "/dashboard", { replace: true });
-      } catch (err) {
-        toast(err instanceof Error ? err.message : "An error occurred during login", "error");
-      } finally {
-        setBusy(false);
+        u = login(email.trim(), password);
+      } catch {
+        await refreshStoreFromDatabase();
+        u = login(email.trim(), password);
       }
-    }, 600);
+      toast(`Welcome back, ${u.firstName}! Login successful!`);
+      nav(u.role === "admin" ? "/admin" : "/dashboard", { replace: true });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Unable to sign in. Please try again.", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
