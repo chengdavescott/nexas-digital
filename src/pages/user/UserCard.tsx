@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { CreditCard, ShieldCheck, Copy, Snowflake, Flame, PlusCircle } from "lucide-react";
 import type { User } from "../../lib/store";
 import { money, updateUser, issueVirtualCard, maskCard, groupCard } from "../../lib/store";

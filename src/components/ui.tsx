@@ -9,6 +9,9 @@ interface Toast { id: number; kind: ToastKind; message: string }
 const ToastCtx = createContext<{ toast: (message: string, kind?: ToastKind) => void }>({
   toast: () => undefined,
 });
+// The toast hook shares this module with its provider, so React Fast Refresh
+// keeps the provider state intact during development.
+// eslint-disable-next-line react-refresh/only-export-components
 export const useToast = () => useContext(ToastCtx);
 
 const ICONS: Record<ToastKind, typeof CheckCircle2> = {

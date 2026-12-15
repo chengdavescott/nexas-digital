@@ -10,6 +10,13 @@ import { login, initStore } from "../lib/store";
 
 initStore();
 
+const TRUST_ITEMS = [
+  [ShieldCheck, "Bank-grade", "256-bit encrypted sessions"],
+  [Fingerprint, "Secure identity verification", "Admin-supervised compliance"],
+  [CreditCard, "Virtual Mastercard issuance", "Freeze & unfreeze instantly"],
+  [Headset, "Global Hubs", "Support across time zones"],
+] as const;
+
 const fadeUp = {
   hidden: { opacity: 0, y: 26 },
   show: (i: number = 0) => ({
@@ -234,12 +241,7 @@ export default function Landing() {
       {/* ── TRUST STRIP ── */}
       <section className="border-y border-white/5 bg-[#060d22]/80">
         <div className="mx-auto grid max-w-7xl grid-cols-2 gap-6 px-4 py-8 sm:px-6 lg:grid-cols-4">
-          {[
-            [ShieldCheck, "Bank-grade", "256-bit encrypted sessions"],
-            [Fingerprint, "Secure identity verification", "Admin-supervised compliance"],
-            [CreditCard, "Virtual Mastercard issuance", "Freeze & unfreeze instantly"],
-            [Headset, "Global Hubs", "Support across time zones"],
-          ].map(([Icon, t, s]: any, i) => (
+          {TRUST_ITEMS.map(([Icon, t, s], i) => (
             <motion.div key={t} variants={fadeUp} initial="hidden" whileInView="show" viewport={{ once: true }} custom={i} className="flex items-center gap-3">
               <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-blue-800/60 to-cyan-700/40 text-sky-300">
                 <Icon className="h-5 w-5" />

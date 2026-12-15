@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { User as UserIcon, Save, Lock, Eye, EyeOff } from "lucide-react";
 import type { User } from "../../lib/store";
-import { fullName, updateUser, fmtDate, COUNTRIES } from "../../lib/store";
+import { fullName, updateUser, COUNTRIES } from "../../lib/store";
 import { SectionTitle, Field, inputCls, PrimaryBtn, StatusBadge, useToast } from "../../components/ui";
 
 export default function UserProfile({ user, refresh }: { user: User; refresh: () => void }) {

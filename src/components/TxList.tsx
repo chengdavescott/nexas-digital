@@ -22,7 +22,7 @@ export function TxIcon({ type, size = "md" }: { type: string; size?: "sm" | "md"
   );
 }
 
-export function txDirection(tx: Transaction, myAccount: string): 1 | -1 {
+function txDirection(tx: Transaction, myAccount: string): 1 | -1 {
   if (tx.fromAccount === myAccount && tx.toAccount === myAccount) return 1;
   if (tx.fromAccount === myAccount) return -1;
   return 1;
