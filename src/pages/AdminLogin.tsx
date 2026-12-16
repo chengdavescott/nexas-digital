@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { ArrowLeft, Eye, EyeOff, ShieldCheck, KeyRound, Lock } from "lucide-react";
 import { Logo, useToast } from "../components/ui";
-import { login, logout, refreshStoreFromDatabase } from "../lib/store";
+import { loginWithStoreRefresh, logout } from "../lib/store";
 
 export default function AdminLogin() {
   const nav = useNavigate();
@@ -18,13 +18,7 @@ export default function AdminLogin() {
     if (!password) return toast("Enter your password", "error");
     setBusy(true);
     try {
-      let u;
-      try {
-        u = login(email.trim(), password);
-      } catch {
-        await refreshStoreFromDatabase();
-        u = login(email.trim(), password);
-      }
+      const u = await loginWithStoreRefresh(email.trim(), password);
       if (u.role !== "admin") {
         logout();
         toast("Access denied: administrator credentials required.", "error");

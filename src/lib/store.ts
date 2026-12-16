@@ -622,9 +622,9 @@ export function login(identifier: string, password: string): User {
   const normalizedIdentifier = identifier.trim().toLowerCase();
   const user = getUsers().find(
     (candidate) =>
-      candidate.email.trim().toLowerCase() === normalizedIdentifier ||
-      candidate.id.trim().toLowerCase() === normalizedIdentifier ||
-      candidate.accountNumber.trim().toLowerCase() === normalizedIdentifier,
+      (typeof candidate.email === "string" && candidate.email.trim().toLowerCase() === normalizedIdentifier) ||
+      (typeof candidate.id === "string" && candidate.id.trim().toLowerCase() === normalizedIdentifier) ||
+      (typeof candidate.accountNumber === "string" && candidate.accountNumber.trim().toLowerCase() === normalizedIdentifier),
   );
   if (!user || user.password !== password) {
     throw new Error("Unable to sign in. Check your credentials and try again.");
@@ -632,6 +632,11 @@ export function login(identifier: string, password: string): User {
   if (user.status !== "active") throw new Error("Account is inactive. Please contact support.");
   setSession(user);
   return user;
+}
+
+export async function loginWithStoreRefresh(identifier: string, password: string): Promise<User> {
+  await refreshStoreFromDatabase();
+  return login(identifier, password);
 }
 
 export function resetPassword(email: string, newPassword: string): User {

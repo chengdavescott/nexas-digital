@@ -6,7 +6,7 @@ import {
   Building2, Fingerprint, BadgeCheck, Headset, Menu, X, ChevronRight,
 } from "lucide-react";
 import { Logo, useToast } from "../components/ui";
-import { login, initStore, refreshStoreFromDatabase } from "../lib/store";
+import { loginWithStoreRefresh, initStore } from "../lib/store";
 
 initStore();
 
@@ -97,13 +97,7 @@ function LoginCard() {
     }
     setBusy(true);
     try {
-      let u;
-      try {
-        u = login(email.trim(), password);
-      } catch {
-        await refreshStoreFromDatabase();
-        u = login(email.trim(), password);
-      }
+      const u = await loginWithStoreRefresh(email.trim(), password);
       toast(`Welcome back, ${u.firstName}! Login successful!`);
       nav(u.role === "admin" ? "/admin" : "/dashboard", { replace: true });
     } catch (err) {

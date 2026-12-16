@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Eye, EyeOff, Lock, ShieldCheck, Fingerprint } from "lucide-react";
 import { Logo, useToast } from "../components/ui";
-import { login, refreshStoreFromDatabase, resetPassword } from "../lib/store";
+import { loginWithStoreRefresh, refreshStoreFromDatabase, resetPassword } from "../lib/store";
 
 export default function Login() {
   const nav = useNavigate();
@@ -21,13 +21,7 @@ export default function Login() {
     if (!password) return toast("Enter your password", "error");
     setBusy(true);
     try {
-      let u;
-      try {
-        u = login(email, password);
-      } catch {
-        await refreshStoreFromDatabase();
-        u = login(email, password);
-      }
+      const u = await loginWithStoreRefresh(email, password);
       toast(`Welcome back, ${u.firstName}! Login successful!`);
       nav(u.role === "admin" ? "/admin" : "/dashboard", { replace: true });
     } catch (err) {
