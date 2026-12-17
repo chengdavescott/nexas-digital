@@ -44,7 +44,7 @@ export default function UserOverview({ user, go }: { user: User; go: (tab: strin
     <div className="anim-fade-up">
       <SectionTitle
         title={`Welcome back, ${user.firstName}`}
-        subtitle={`Account ${user.accountNumber} · Member since ${fmtDate(user.createdAt).split("·")[0]}`}
+        subtitle={<>Account {user.accountNumber}<span className="text-transparent"> · Member since {fmtDate(user.createdAt).split("·")[0]}</span></>}
         right={<StatusBadge status={user.verification.status} />}
       />
 
