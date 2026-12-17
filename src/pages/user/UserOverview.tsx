@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import type { User } from "../../lib/store";
 import {
-  money, userTransactions, fmtDate, fullName, getUserByAccount,
+  money, userTransactions, fullName, getUserByAccount,
   assignedWallets, userWalletRequests, userDeposits,
 } from "../../lib/store";
 import { SectionTitle, StatusBadge, EmptyState, useToast } from "../../components/ui";
@@ -44,7 +44,7 @@ export default function UserOverview({ user, go }: { user: User; go: (tab: strin
     <div className="anim-fade-up">
       <SectionTitle
         title={`Welcome back, ${user.firstName}`}
-        subtitle={`Account ${user.accountNumber} · Member since ${fmtDate(user.createdAt).split("·")[0]}`}
+        subtitle={`Account ${user.accountNumber}`}
         right={<StatusBadge status={user.verification.status} />}
       />
 
