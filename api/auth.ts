@@ -11,6 +11,7 @@ import {
   withTransaction,
   type StoredUser,
 } from "./_lib/users.js";
+import { isSessionConfigured, issueSessionToken } from "./_lib/session.js";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_PATTERN = /^\+?[0-9\s().-]{7,}$/;
@@ -27,6 +28,14 @@ class RequestError extends Error {
 }
 
 type JsonObject = Record<string, unknown>;
+
+type AccountSession = { user: StoredUser; token: string };
+
+function toAccountSession(user: StoredUser): AccountSession {
+  const token = issueSessionToken(user);
+  if (!token) throw new RequestError(503, "Secure account service is not configured.");
+  return { user: toPublicUser(user), token };
+}
 
 function parseBody(body: unknown): JsonObject {
   if (typeof body === "string") {
@@ -144,7 +153,7 @@ function findUserIndex(users: StoredUser[], identifier: string): number {
   });
 }
 
-async function register(body: JsonObject): Promise<StoredUser> {
+async function register(body: JsonObject): Promise<AccountSession> {
   return withTransaction(async (client) => {
     const users = await lockUsers(client);
     const profile = parseBody(body.user);
@@ -157,11 +166,11 @@ async function register(body: JsonObject): Promise<StoredUser> {
     const newUser = buildRegistrationUser(body, users);
     users.push(newUser);
     await saveUsers(client, users);
-    return toPublicUser(newUser);
+    return toAccountSession(newUser);
   });
 }
 
-async function login(body: JsonObject): Promise<StoredUser> {
+async function login(body: JsonObject): Promise<AccountSession> {
   const identifier = readText(body.identifier, "Email address or user ID", 254);
   const password = readPassword(body.password, "Password");
 
@@ -185,14 +194,14 @@ async function login(body: JsonObject): Promise<StoredUser> {
       delete upgraded.password;
       users[index] = upgraded;
       await saveUsers(client, users);
-      return toPublicUser(upgraded);
+      return toAccountSession(upgraded);
     }
 
-    return toPublicUser(user);
+    return toAccountSession(user);
   });
 }
 
-async function changePassword(body: JsonObject): Promise<StoredUser> {
+async function changePassword(body: JsonObject): Promise<AccountSession> {
   const identifier = readText(body.identifier, "Account identifier", 254);
   const currentPassword = readPassword(body.currentPassword, "Current password");
   const newPassword = readPassword(body.newPassword, "New password");
@@ -214,7 +223,7 @@ async function changePassword(body: JsonObject): Promise<StoredUser> {
     delete updated.password;
     users[index] = updated;
     await saveUsers(client, users);
-    return toPublicUser(updated);
+    return toAccountSession(updated);
   });
 }
 
@@ -228,22 +237,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!pool) {
     return res.status(500).json({ error: "Secure account service is not configured." });
   }
+  if (!isSessionConfigured()) {
+    return res.status(503).json({ error: "Secure account service is not configured." });
+  }
 
   const body = parseBody(req.body);
   const action = typeof body.action === "string" ? body.action : "login";
 
   try {
     if (action === "register") {
-      const user = await register(body);
-      return res.status(201).json({ user });
+      const session = await register(body);
+      return res.status(201).json(session);
     }
     if (action === "login") {
-      const user = await login(body);
-      return res.status(200).json({ user });
+      const session = await login(body);
+      return res.status(200).json(session);
     }
     if (action === "change-password") {
-      const user = await changePassword(body);
-      return res.status(200).json({ user });
+      const session = await changePassword(body);
+      return res.status(200).json(session);
     }
     return res.status(400).json({ error: "Unsupported account action" });
   } catch (error) {

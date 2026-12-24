@@ -120,6 +120,7 @@ const K_USERS = "nexasdigital_users";
 const K_DELETED_USER_IDS = "nexasdigital_deleted_user_ids";
 const K_TXS = "nexasdigital_transactions";
 const K_SESSION = "nexasdigital_current_user";
+const K_TOKEN = "nexasdigital_session_token";
 const K_DEPOSITS = "nexasdigital_crypto_deposits";
 const K_WALLETS = "nexasdigital_crypto_wallet_requests";
 const K_CRYPTO_CONFIG = "nexasdigital_crypto_config";
@@ -175,13 +176,28 @@ const remoteKeyByLocalKey: Record<string, string> = {
 let remoteHydrated = false;
 let remoteHydrationPromise: Promise<void> | null = null;
 
+function getSessionToken(): string | null {
+  try {
+    return localStorage.getItem(K_TOKEN);
+  } catch {
+    return null;
+  }
+}
+
+function setSessionToken(token: string | null) {
+  if (token) localStorage.setItem(K_TOKEN, token);
+  else localStorage.removeItem(K_TOKEN);
+}
+
 async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
   const storeKey = remoteKeyByLocalKey[key];
   if (!storeKey || typeof window === "undefined") return false;
+  const token = getSessionToken();
+  if (!token) return false;
   try {
     const response = await fetch("/api/store", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ storeKey, data }),
     });
     return response.ok;
@@ -191,7 +207,18 @@ async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
 }
 
 async function fetchStoreFromDatabase() {
-  const response = await fetch("/api/store", { cache: "no-store" });
+  const token = getSessionToken();
+  if (!token) throw new Error("Sign in required to sync the shared store");
+  const response = await fetch("/api/store", {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.status === 401) {
+    // Token expired or was revoked (e.g. password changed elsewhere): drop the stale session.
+    setSessionToken(null);
+    localStorage.removeItem(K_SESSION);
+    throw new Error("Session expired. Please sign in again.");
+  }
   if (!response.ok) throw new Error("Unable to load the shared store");
   const entries = (await response.json() as { entries?: Array<{ storeKey: string; data: unknown }> }).entries ?? [];
   const remoteKeys = new Set(entries.map((entry) => entry.storeKey));
@@ -642,8 +669,11 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
     // Local Vite previews serve index.html for missing API routes.
     if (!contentType.includes("application/json")) return { ok: false, unavailable: true };
 
-    const payload = (await response.json().catch(() => null)) as { user?: User; error?: string } | null;
-    if (response.ok && payload?.user) return { ok: true, user: payload.user };
+    const payload = (await response.json().catch(() => null)) as { user?: User; token?: string; error?: string } | null;
+    if (response.ok && payload?.user) {
+      if (typeof payload.token === "string" && payload.token) setSessionToken(payload.token);
+      return { ok: true, user: payload.user };
+    }
     if ((response.status === 404 || response.status === 405) && !payload?.error) {
       return { ok: false, unavailable: true };
     }
@@ -657,6 +687,46 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
     };
   } catch {
     return { ok: false, error: "Unable to reach the secure account service. Check your connection and try again." };
+  }
+}
+
+type LedgerOutcome<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string }
+  | { ok: false; unavailable: true };
+
+async function requestLedger<T>(
+  path: string,
+  method: "POST" | "PATCH",
+  body: unknown,
+): Promise<LedgerOutcome<T>> {
+  const token = getSessionToken();
+  if (!token) return { ok: false, unavailable: true };
+  try {
+    const response = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    // Local Vite previews serve index.html for missing API routes.
+    if (!contentType.includes("application/json")) {
+      if (response.status === 200 || response.status === 404) return { ok: false, unavailable: true };
+      return { ok: false, error: "Secure banking service is temporarily unavailable. Please try again shortly." };
+    }
+
+    const payload = (await response.json().catch(() => null)) as
+      | ({ error?: string } & Record<string, unknown>)
+      | null;
+    if (response.status === 401) {
+      setSessionToken(null);
+      try { localStorage.removeItem(K_SESSION); } catch { /* ignore */ }
+      return { ok: false, error: "Session expired. Please sign in again." };
+    }
+    if (response.ok && payload) return { ok: true, data: payload as T };
+    return { ok: false, error: payload?.error ?? "Unable to complete the request. Please try again." };
+  } catch {
+    return { ok: false, error: "Unable to reach the secure banking service. Check your connection and try again." };
   }
 }
 
@@ -752,6 +822,7 @@ export async function changePassword(user: User, currentPassword: string, newPas
 }
 
 export function logout() {
+  setSessionToken(null);
   setSession(null);
 }
 
@@ -845,8 +916,21 @@ export function deleteTransaction(id: string): Transaction {
   return tx;
 }
 
-/** Move money between two internal accounts. Returns the created tx. */
-export function internalTransfer(from: User, toAccount: string, amount: number, description: string): Transaction {
+/** Move money between two internal accounts on the server ledger. Returns the created tx. */
+export async function internalTransfer(from: User, toAccount: string, amount: number, description: string): Promise<Transaction> {
+  const outcome = await requestLedger<{ transaction: Transaction }>("/api/transfers", "POST", {
+    kind: "internal",
+    toAccount,
+    amount,
+    description,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.transaction;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   if (from.accountNumber === toAccount) throw new Error("Cannot transfer to your own account");
   const dest = getUserByAccount(toAccount);
   if (!dest) throw new Error("Recipient account not found");
@@ -868,8 +952,8 @@ export function internalTransfer(from: User, toAccount: string, amount: number, 
   });
 }
 
-/** Debit the sender immediately; wire settles to an external bank. */
-export function wireTransfer(from: User, amount: number, details: {
+/** Debit the sender immediately on the server ledger; wire settles to an external bank. */
+export async function wireTransfer(from: User, amount: number, details: {
   beneficiaryName: string;
   accountNumber: string;
   bankName: string;
@@ -877,7 +961,19 @@ export function wireTransfer(from: User, amount: number, details: {
   routingNumber?: string;
   beneficiaryAddress?: string;
   note?: string;
-}): Transaction {
+}): Promise<Transaction> {
+  const outcome = await requestLedger<{ transaction: Transaction }>("/api/transfers", "POST", {
+    kind: "wire",
+    amount,
+    ...details,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.transaction;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   const fresh = getUserById(from.id)!;
   if (fresh.status !== "active") throw new Error("Source account is not active");
   if (amount <= 0) throw new Error("Please enter a valid amount");
@@ -1004,7 +1100,21 @@ export const userDeposits = (userId: string) =>
     .filter((d) => d.userId === userId)
     .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
 
-export function createDeposit(d: Omit<CryptoDeposit, "id" | "createdAt" | "status">): CryptoDeposit {
+export async function createDeposit(d: Omit<CryptoDeposit, "id" | "createdAt" | "status">): Promise<CryptoDeposit> {
+  const outcome = await requestLedger<{ deposit: CryptoDeposit }>("/api/deposits", "POST", {
+    crypto: d.crypto,
+    amountUSD: d.amountUSD,
+    cryptoAmount: d.cryptoAmount,
+    txHash: d.txHash,
+    note: d.note,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.deposit;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   const dep: CryptoDeposit = {
     ...d,
     id: uid("crypto"),
@@ -1017,7 +1127,19 @@ export function createDeposit(d: Omit<CryptoDeposit, "id" | "createdAt" | "statu
   return dep;
 }
 
-export function reviewDeposit(id: string, approve: boolean, adminNote?: string) {
+export async function reviewDeposit(id: string, approve: boolean, adminNote?: string): Promise<CryptoDeposit> {
+  const outcome = await requestLedger<{ deposit: CryptoDeposit }>("/api/deposits", "PATCH", {
+    id,
+    approve,
+    adminNote,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.deposit;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   const all = getDeposits();
   const i = all.findIndex((d) => d.id === id);
   if (i === -1) throw new Error("Deposit request not found");

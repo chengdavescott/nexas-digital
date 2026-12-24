@@ -212,28 +212,26 @@ function FundModal({ user, asset, wallet, onClose, onDone }: { user: User; asset
   const [busy, setBusy] = useState(false);
   const amt = parseFloat(amount);
 
-  const submit = () => {
+  const submit = async () => {
     if (!(amt > 0)) return toast("Enter a valid USD amount to fund your card", "error");
     setBusy(true);
-    setTimeout(() => {
-      try {
-        createDeposit({
-          userId: user.id,
-          crypto: asset,
-          amountUSD: +amt.toFixed(2),
-          cryptoAmount: cryptoAmt.trim() || undefined,
-          walletAddress: wallet,
-          txHash: hash.trim() || undefined,
-          note: note.trim() || undefined,
-        });
-        toast("Deposit submitted. Your card will be funded once an admin confirms.");
-        onDone();
-      } catch {
-        toast("Failed to submit funding request", "error");
-      } finally {
-        setBusy(false);
-      }
-    }, 600);
+    try {
+      await createDeposit({
+        userId: user.id,
+        crypto: asset,
+        amountUSD: +amt.toFixed(2),
+        cryptoAmount: cryptoAmt.trim() || undefined,
+        walletAddress: wallet,
+        txHash: hash.trim() || undefined,
+        note: note.trim() || undefined,
+      });
+      toast("Deposit submitted. Your card will be funded once an admin confirms.");
+      onDone();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Failed to submit funding request", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (

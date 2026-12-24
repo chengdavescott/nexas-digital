@@ -21,23 +21,21 @@ export default function UserTransfer({ user, refresh, go }: { user: User; refres
 
   const validForm = verified && recipient && recipient.id !== user.id && recipient.status === "active" && amt > 0 && amt <= user.balance;
 
-  const doTransfer = () => {
+  const doTransfer = async () => {
     if (!recipient) return;
     setBusy(true);
-    setTimeout(() => {
-      try {
-        const fresh = getUserById(user.id)!;
-        const tx = internalTransfer(fresh, recipient.accountNumber, amt, desc.trim());
-        setTxId(tx.id);
-        setStep("done");
-        refresh();
-        toast("Transfer completed successfully!");
-      } catch (err) {
-        toast(err instanceof Error ? err.message : "Transfer failed. Please try again.", "error");
-      } finally {
-        setBusy(false);
-      }
-    }, 800);
+    try {
+      const fresh = getUserById(user.id) ?? user;
+      const tx = await internalTransfer(fresh, recipient.accountNumber, amt, desc.trim());
+      setTxId(tx.id);
+      setStep("done");
+      refresh();
+      toast("Transfer completed successfully!");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Transfer failed. Please try again.", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const reset = () => {
