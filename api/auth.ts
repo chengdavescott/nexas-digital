@@ -176,7 +176,52 @@ async function login(body: JsonObject): Promise<AccountSession> {
 
   return withTransaction(async (client) => {
     const users = await lockUsers(client);
-    const index = findUserIndex(users, identifier);
+    let index = findUserIndex(users, identifier);
+
+    // Provision a configured administrator on its first database login. This
+    // keeps the shared account store consistent without trusting a browser seed.
+    const bootstrapEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const bootstrapPassword = process.env.ADMIN_PASSWORD;
+    if (
+      index === -1 &&
+      bootstrapEmail &&
+      bootstrapPassword &&
+      identifier.trim().toLowerCase() === bootstrapEmail
+    ) {
+      if (password !== bootstrapPassword) {
+        throw new RequestError(401, "Unable to sign in. Check your credentials and try again.");
+      }
+      const bootstrapUser: StoredUser = {
+        id: "admin-nerddavey",
+        email: bootstrapEmail,
+        passwordHash: hashPassword(bootstrapPassword),
+        firstName: "Nerd",
+        middleName: "",
+        lastName: "Davey",
+        dateOfBirth: "1990-01-01",
+        gender: "prefer_not_to_say",
+        phoneNumber: "+1-555-2492",
+        address: {
+          street: "100 Admin Avenue",
+          city: "New York",
+          state: "NY",
+          postalCode: "10001",
+          country: "USA",
+        },
+        employmentStatus: "employed",
+        occupation: "Administrator",
+        role: "admin",
+        accountNumber: "8000002492",
+        balance: 0,
+        status: "active",
+        verification: { status: "verified" },
+        createdAt: new Date().toISOString(),
+      };
+      users.push(bootstrapUser);
+      await saveUsers(client, users);
+      index = users.length - 1;
+    }
+
     if (index === -1) {
       verifyPassword(password, DUMMY_HASH);
       throw new RequestError(401, "Unable to sign in. Check your credentials and try again.");
