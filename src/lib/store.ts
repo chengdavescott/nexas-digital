@@ -120,6 +120,7 @@ const K_USERS = "nexasdigital_users";
 const K_DELETED_USER_IDS = "nexasdigital_deleted_user_ids";
 const K_TXS = "nexasdigital_transactions";
 const K_SESSION = "nexasdigital_current_user";
+const K_TOKEN = "nexasdigital_session_token";
 const K_DEPOSITS = "nexasdigital_crypto_deposits";
 const K_WALLETS = "nexasdigital_crypto_wallet_requests";
 const K_CRYPTO_CONFIG = "nexasdigital_crypto_config";
@@ -175,13 +176,28 @@ const remoteKeyByLocalKey: Record<string, string> = {
 let remoteHydrated = false;
 let remoteHydrationPromise: Promise<void> | null = null;
 
+function getSessionToken(): string | null {
+  try {
+    return localStorage.getItem(K_TOKEN);
+  } catch {
+    return null;
+  }
+}
+
+function setSessionToken(token: string | null) {
+  if (token) localStorage.setItem(K_TOKEN, token);
+  else localStorage.removeItem(K_TOKEN);
+}
+
 async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
   const storeKey = remoteKeyByLocalKey[key];
   if (!storeKey || typeof window === "undefined") return false;
+  const token = getSessionToken();
+  if (!token) return false;
   try {
     const response = await fetch("/api/store", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ storeKey, data }),
     });
     return response.ok;
@@ -191,7 +207,18 @@ async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
 }
 
 async function fetchStoreFromDatabase() {
-  const response = await fetch("/api/store", { cache: "no-store" });
+  const token = getSessionToken();
+  if (!token) throw new Error("Sign in required to sync the shared store");
+  const response = await fetch("/api/store", {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.status === 401) {
+    // Token expired or was revoked (e.g. password changed elsewhere): drop the stale session.
+    setSessionToken(null);
+    localStorage.removeItem(K_SESSION);
+    throw new Error("Session expired. Please sign in again.");
+  }
   if (!response.ok) throw new Error("Unable to load the shared store");
   const entries = (await response.json() as { entries?: Array<{ storeKey: string; data: unknown }> }).entries ?? [];
   const remoteKeys = new Set(entries.map((entry) => entry.storeKey));
@@ -642,8 +669,11 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
     // Local Vite previews serve index.html for missing API routes.
     if (!contentType.includes("application/json")) return { ok: false, unavailable: true };
 
-    const payload = (await response.json().catch(() => null)) as { user?: User; error?: string } | null;
-    if (response.ok && payload?.user) return { ok: true, user: payload.user };
+    const payload = (await response.json().catch(() => null)) as { user?: User; token?: string; error?: string } | null;
+    if (response.ok && payload?.user) {
+      if (typeof payload.token === "string" && payload.token) setSessionToken(payload.token);
+      return { ok: true, user: payload.user };
+    }
     if ((response.status === 404 || response.status === 405) && !payload?.error) {
       return { ok: false, unavailable: true };
     }
@@ -752,6 +782,7 @@ export async function changePassword(user: User, currentPassword: string, newPas
 }
 
 export function logout() {
+  setSessionToken(null);
   setSession(null);
 }
 
