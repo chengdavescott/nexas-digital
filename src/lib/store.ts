@@ -466,7 +466,7 @@ function seedUsers(): User[] {
       role: "user",
       accountNumber: "6158290473",
       balance: 1200,
-      status: "inactive",
+      status: "active",
       verification: { status: "unverified" },
       virtualCard: {
         cardNumber: "5367184950237148",
