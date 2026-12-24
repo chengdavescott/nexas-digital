@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Logo, Field, inputCls, useToast } from "../components/ui";
-import { addUser, getUserByEmail, randomAccountNumber, refreshStoreFromDatabase, setSession, COUNTRIES, type User } from "../lib/store";
+import { getUserByEmail, randomAccountNumber, refreshStoreFromDatabase, registerAccount, COUNTRIES, type User } from "../lib/store";
 
 const EMPLOYMENT = ["employed", "self_employed", "unemployed", "student", "retired", "other"];
 const GENDERS = [
@@ -57,7 +57,6 @@ export default function Signup() {
         toast("Please fix the highlighted fields", "error");
         return;
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 700));
       const user: User = {
         id: `user-${Date.now()}`,
         email: f.email.trim(),
@@ -78,8 +77,7 @@ export default function Signup() {
         verification: { status: "unverified" },
         createdAt: new Date().toISOString(),
       };
-      addUser(user);
-      setSession(user);
+      await registerAccount(user, f.password);
       toast("Account created! Upload a valid ID (passport, driver’s license, or national ID / SSN) to verify your account.");
       nav("/dashboard", { replace: true });
     } catch (err) {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { User as UserIcon, Save, Lock, Eye, EyeOff } from "lucide-react";
 import type { User } from "../../lib/store";
-import { fullName, updateUser, COUNTRIES } from "../../lib/store";
+import { changePassword, fullName, updateUser, COUNTRIES } from "../../lib/store";
 import { SectionTitle, Field, inputCls, PrimaryBtn, StatusBadge, useToast } from "../../components/ui";
 
 export default function UserProfile({ user, refresh }: { user: User; refresh: () => void }) {
@@ -40,14 +40,18 @@ export default function UserProfile({ user, refresh }: { user: User; refresh: ()
     }
   };
 
-  const changePw = () => {
-    if (cur !== user.password) return toast("Current password is incorrect", "error");
+  const changePw = async () => {
+    if (!cur) return toast("Enter your current password", "error");
     if (next.length < 8) return toast("Password must be at least 8 characters", "error");
     if (next !== next2) return toast("Passwords do not match", "error");
-    updateUser(user.id, { password: next });
-    setCur(""); setNext(""); setNext2("");
-    refresh();
-    toast("Password updated");
+    try {
+      await changePassword(user, cur, next);
+      setCur(""); setNext(""); setNext2("");
+      refresh();
+      toast("Password updated");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Unable to update password", "error");
+    }
   };
 
   return (

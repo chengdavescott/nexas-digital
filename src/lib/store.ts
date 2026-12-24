@@ -50,7 +50,7 @@ export interface VirtualCard {
 export interface User {
   id: string;
   email: string;
-  password: string;
+  password?: string;
   firstName: string;
   middleName: string;
   lastName: string;
@@ -509,17 +509,26 @@ export function initStore() {
   if (idx === -1) {
     users.push(adminSeed);
     usersChanged = true;
-  } else if (users[idx].password !== ADMIN_PASSWORD || users[idx].role !== "admin" || users[idx].status !== "active") {
-    users[idx] = {
-      ...users[idx],
-      password: ADMIN_PASSWORD,
-      role: "admin",
-      status: "active",
-      firstName: adminSeed.firstName,
-      lastName: adminSeed.lastName,
-      verification: { ...users[idx].verification, status: "verified" },
-    };
-    usersChanged = true;
+  } else {
+    const existingAdmin = users[idx];
+    const needsAdminCorrection =
+      existingAdmin.role !== "admin" ||
+      existingAdmin.status !== "active" ||
+      existingAdmin.verification?.status !== "verified";
+    const needsLocalPasswordReset =
+      typeof existingAdmin.password === "string" && existingAdmin.password !== ADMIN_PASSWORD;
+    if (needsAdminCorrection || needsLocalPasswordReset) {
+      users[idx] = {
+        ...existingAdmin,
+        ...(needsLocalPasswordReset ? { password: ADMIN_PASSWORD } : {}),
+        role: "admin",
+        status: "active",
+        firstName: adminSeed.firstName,
+        lastName: adminSeed.lastName,
+        verification: { ...existingAdmin.verification, status: "verified" },
+      };
+      usersChanged = true;
+    }
   }
   if (usersChanged) write(K_USERS, users);
 }
@@ -618,6 +627,72 @@ export const getSession = () => {
 export const setSession = (u: User | null) =>
   u ? localStorage.setItem(K_SESSION, JSON.stringify(u)) : localStorage.removeItem(K_SESSION);
 
+type AuthResult =
+  | { ok: true; user: User }
+  | { ok: false; error?: string; unavailable?: boolean };
+
+async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
+  try {
+    const response = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    // Local Vite previews serve index.html for missing API routes.
+    if (!contentType.includes("application/json")) return { ok: false, unavailable: true };
+
+    const payload = (await response.json().catch(() => null)) as { user?: User; error?: string } | null;
+    if (response.ok && payload?.user) return { ok: true, user: payload.user };
+    if ((response.status === 404 || response.status === 405) && !payload?.error) {
+      return { ok: false, unavailable: true };
+    }
+    return {
+      ok: false,
+      error:
+        payload?.error ??
+        (response.status >= 500
+          ? "Secure account service is temporarily unavailable. Please try again shortly."
+          : "Unable to complete the account request."),
+    };
+  } catch {
+    return { ok: false, error: "Unable to reach the secure account service. Check your connection and try again." };
+  }
+}
+
+function cacheServerUser(user: User): User {
+  const cached: User = { ...user };
+  delete cached.password;
+  const users = getUsers();
+  const index = users.findIndex(
+    (candidate) =>
+      candidate.id === cached.id ||
+      candidate.email.trim().toLowerCase() === cached.email.trim().toLowerCase(),
+  );
+  if (index === -1) users.push(cached);
+  else users[index] = { ...users[index], ...cached, password: undefined };
+  localStorage.setItem(K_USERS, JSON.stringify(users));
+  return cached;
+}
+
+/** Register in the shared account store before creating a browser session. */
+export async function registerAccount(user: User, password: string): Promise<User> {
+  const profile = { ...user };
+  delete profile.password;
+  const result = await requestAuth({ action: "register", user: profile, password });
+  if (result.ok) {
+    const created = cacheServerUser(result.user);
+    setSession(created);
+    return created;
+  }
+  if (!result.unavailable) throw new Error(result.error ?? "Unable to create account. Please try again.");
+
+  // Local Vite previews do not run the Vercel API, so keep their demo flow usable.
+  addUser(user);
+  setSession(user);
+  return user;
+}
+
 export function login(identifier: string, password: string): User {
   const normalizedIdentifier = identifier.trim().toLowerCase();
   const user = getUsers().find(
@@ -626,7 +701,7 @@ export function login(identifier: string, password: string): User {
       (typeof candidate.id === "string" && candidate.id.trim().toLowerCase() === normalizedIdentifier) ||
       (typeof candidate.accountNumber === "string" && candidate.accountNumber.trim().toLowerCase() === normalizedIdentifier),
   );
-  if (!user || user.password !== password) {
+  if (!user || !user.password || user.password !== password) {
     throw new Error("Unable to sign in. Check your credentials and try again.");
   }
   if (user.status !== "active") throw new Error("Account is inactive. Please contact support.");
@@ -635,14 +710,44 @@ export function login(identifier: string, password: string): User {
 }
 
 export async function loginWithStoreRefresh(identifier: string, password: string): Promise<User> {
+  const result = await requestAuth({ action: "login", identifier, password });
+  if (result.ok) {
+    const user = cacheServerUser(result.user);
+    setSession(user);
+    return user;
+  }
+  if (!result.unavailable) {
+    throw new Error(result.error ?? "Unable to sign in. Check your credentials and try again.");
+  }
+
+  // Local Vite previews do not run the Vercel API; fall back to the local ledger.
   await refreshStoreFromDatabase();
   return login(identifier, password);
 }
 
-export function resetPassword(email: string, newPassword: string): User {
-  const user = getUserByEmail(email);
-  if (!user) throw new Error("No account was found with that email address");
+export async function changePassword(user: User, currentPassword: string, newPassword: string): Promise<User> {
   if (newPassword.length < 8) throw new Error("Password must be at least 8 characters");
+  if (newPassword.length > 200) throw new Error("Password is too long");
+
+  const result = await requestAuth({
+    action: "change-password",
+    identifier: user.id,
+    currentPassword,
+    newPassword,
+  });
+  if (result.ok) {
+    const updated = cacheServerUser(result.user);
+    const session = getSession();
+    if (session?.id === updated.id) setSession(updated);
+    return updated;
+  }
+  if (!result.unavailable) throw new Error(result.error ?? "Unable to update password");
+
+  const localUser = getUserById(user.id);
+  if (!localUser?.password) {
+    throw new Error("Secure account service is temporarily unavailable. Please try again shortly.");
+  }
+  if (localUser.password !== currentPassword) throw new Error("Current password is incorrect");
   return updateUser(user.id, { password: newPassword });
 }
 
