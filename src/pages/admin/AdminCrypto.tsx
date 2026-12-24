@@ -358,19 +358,17 @@ function EditWalletsModal({ req, onClose, onDone, onError }: { req: CryptoWallet
 function DepositReview({ id, onCancel, onDone, onError }: { id: string; onCancel: () => void; onDone: (m: string) => void; onError: (m: string) => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"a" | "r" | null>(null);
-  const decide = (approve: boolean) => {
+  const decide = async (approve: boolean) => {
     if (!approve && !note.trim()) return onError("Review notes are required for decline");
     setBusy(approve ? "a" : "r");
-    setTimeout(() => {
-      try {
-        reviewDeposit(id, approve, note.trim() || undefined);
-        onDone(approve ? "Crypto deposit approved and card funded" : "Crypto deposit rejected");
-      } catch (err) {
-        onError(err instanceof Error ? err.message : "Failed to accept request");
-      } finally {
-        setBusy(null);
-      }
-    }, 500);
+    try {
+      await reviewDeposit(id, approve, note.trim() || undefined);
+      onDone(approve ? "Crypto deposit approved and card funded" : "Crypto deposit rejected");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Failed to accept request");
+    } finally {
+      setBusy(null);
+    }
   };
   return (
     <div className="anim-fade-in mt-3 space-y-3 rounded-2xl border border-amber-300/20 bg-black/25 p-4">

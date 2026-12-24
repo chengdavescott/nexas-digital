@@ -690,6 +690,46 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
   }
 }
 
+type LedgerOutcome<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string }
+  | { ok: false; unavailable: true };
+
+async function requestLedger<T>(
+  path: string,
+  method: "POST" | "PATCH",
+  body: unknown,
+): Promise<LedgerOutcome<T>> {
+  const token = getSessionToken();
+  if (!token) return { ok: false, unavailable: true };
+  try {
+    const response = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    // Local Vite previews serve index.html for missing API routes.
+    if (!contentType.includes("application/json")) {
+      if (response.status === 200 || response.status === 404) return { ok: false, unavailable: true };
+      return { ok: false, error: "Secure banking service is temporarily unavailable. Please try again shortly." };
+    }
+
+    const payload = (await response.json().catch(() => null)) as
+      | ({ error?: string } & Record<string, unknown>)
+      | null;
+    if (response.status === 401) {
+      setSessionToken(null);
+      try { localStorage.removeItem(K_SESSION); } catch { /* ignore */ }
+      return { ok: false, error: "Session expired. Please sign in again." };
+    }
+    if (response.ok && payload) return { ok: true, data: payload as T };
+    return { ok: false, error: payload?.error ?? "Unable to complete the request. Please try again." };
+  } catch {
+    return { ok: false, error: "Unable to reach the secure banking service. Check your connection and try again." };
+  }
+}
+
 function cacheServerUser(user: User): User {
   const cached: User = { ...user };
   delete cached.password;
@@ -876,8 +916,21 @@ export function deleteTransaction(id: string): Transaction {
   return tx;
 }
 
-/** Move money between two internal accounts. Returns the created tx. */
-export function internalTransfer(from: User, toAccount: string, amount: number, description: string): Transaction {
+/** Move money between two internal accounts on the server ledger. Returns the created tx. */
+export async function internalTransfer(from: User, toAccount: string, amount: number, description: string): Promise<Transaction> {
+  const outcome = await requestLedger<{ transaction: Transaction }>("/api/transfers", "POST", {
+    kind: "internal",
+    toAccount,
+    amount,
+    description,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.transaction;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   if (from.accountNumber === toAccount) throw new Error("Cannot transfer to your own account");
   const dest = getUserByAccount(toAccount);
   if (!dest) throw new Error("Recipient account not found");
@@ -899,8 +952,8 @@ export function internalTransfer(from: User, toAccount: string, amount: number, 
   });
 }
 
-/** Debit the sender immediately; wire settles to an external bank. */
-export function wireTransfer(from: User, amount: number, details: {
+/** Debit the sender immediately on the server ledger; wire settles to an external bank. */
+export async function wireTransfer(from: User, amount: number, details: {
   beneficiaryName: string;
   accountNumber: string;
   bankName: string;
@@ -908,7 +961,19 @@ export function wireTransfer(from: User, amount: number, details: {
   routingNumber?: string;
   beneficiaryAddress?: string;
   note?: string;
-}): Transaction {
+}): Promise<Transaction> {
+  const outcome = await requestLedger<{ transaction: Transaction }>("/api/transfers", "POST", {
+    kind: "wire",
+    amount,
+    ...details,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.transaction;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   const fresh = getUserById(from.id)!;
   if (fresh.status !== "active") throw new Error("Source account is not active");
   if (amount <= 0) throw new Error("Please enter a valid amount");
@@ -1035,7 +1100,21 @@ export const userDeposits = (userId: string) =>
     .filter((d) => d.userId === userId)
     .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
 
-export function createDeposit(d: Omit<CryptoDeposit, "id" | "createdAt" | "status">): CryptoDeposit {
+export async function createDeposit(d: Omit<CryptoDeposit, "id" | "createdAt" | "status">): Promise<CryptoDeposit> {
+  const outcome = await requestLedger<{ deposit: CryptoDeposit }>("/api/deposits", "POST", {
+    crypto: d.crypto,
+    amountUSD: d.amountUSD,
+    cryptoAmount: d.cryptoAmount,
+    txHash: d.txHash,
+    note: d.note,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.deposit;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   const dep: CryptoDeposit = {
     ...d,
     id: uid("crypto"),
@@ -1048,7 +1127,19 @@ export function createDeposit(d: Omit<CryptoDeposit, "id" | "createdAt" | "statu
   return dep;
 }
 
-export function reviewDeposit(id: string, approve: boolean, adminNote?: string) {
+export async function reviewDeposit(id: string, approve: boolean, adminNote?: string): Promise<CryptoDeposit> {
+  const outcome = await requestLedger<{ deposit: CryptoDeposit }>("/api/deposits", "PATCH", {
+    id,
+    approve,
+    adminNote,
+  });
+  if (outcome.ok) {
+    await refreshStoreFromDatabase();
+    return outcome.data.deposit;
+  }
+  if ("error" in outcome) throw new Error(outcome.error);
+
+  // Local Vite previews do not run the Vercel API; keep their demo ledger usable.
   const all = getDeposits();
   const i = all.findIndex((d) => d.id === id);
   if (i === -1) throw new Error("Deposit request not found");

@@ -33,30 +33,28 @@ export default function UserWire({ user, refresh, go }: { user: User; refresh: (
     return e.length === 0;
   };
 
-  const submit = () => {
+  const submit = async () => {
     setBusy(true);
-    setTimeout(() => {
-      try {
-        const fresh = getUserById(user.id)!;
-        const tx = wireTransfer(fresh, amt, {
-          beneficiaryName: f.beneficiaryName.trim(),
-          accountNumber: f.accountNumber.trim(),
-          bankName: f.bankName.trim(),
-          swiftBic: f.swiftBic.trim() || undefined,
-          routingNumber: f.routingNumber.trim() || undefined,
-          beneficiaryAddress: f.beneficiaryAddress.trim() || undefined,
-          note: f.note.trim() || undefined,
-        });
-        setTxId(tx.id);
-        setStep("done");
-        refresh();
-        toast("Wire transfer submitted successfully!");
-      } catch (err) {
-        toast(err instanceof Error ? err.message : "Wire transfer failed. Please try again.", "error");
-      } finally {
-        setBusy(false);
-      }
-    }, 900);
+    try {
+      const fresh = getUserById(user.id) ?? user;
+      const tx = await wireTransfer(fresh, amt, {
+        beneficiaryName: f.beneficiaryName.trim(),
+        accountNumber: f.accountNumber.trim(),
+        bankName: f.bankName.trim(),
+        swiftBic: f.swiftBic.trim() || undefined,
+        routingNumber: f.routingNumber.trim() || undefined,
+        beneficiaryAddress: f.beneficiaryAddress.trim() || undefined,
+        note: f.note.trim() || undefined,
+      });
+      setTxId(tx.id);
+      setStep("done");
+      refresh();
+      toast("Wire transfer submitted successfully!");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Wire transfer failed. Please try again.", "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const reset = () => { setStep("form"); setF(blank); setErrs([]); };

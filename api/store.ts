@@ -16,14 +16,13 @@ import {
 import { authenticateSession, readBearerToken } from "./_lib/session.js";
 
 const ADMIN_ONLY_STORE_KEYS = new Set([DELETED_USERS_STORE_KEY, "cryptoConfig"]);
-const MEMBER_WRITABLE_STORE_KEYS = new Set(["users", "transactions", "deposits", "walletRequests"]);
+// Transfers and deposits now run through /api/transfers and /api/deposits.
+const MEMBER_WRITABLE_STORE_KEYS = new Set(["users", "walletRequests"]);
 
 type StoreActor = {
   requester: StoredUser;
   isAdmin: boolean;
 };
-
-type OwnsRecord = (item: Record<string, unknown>, requester: StoredUser) => boolean;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -34,10 +33,22 @@ function isAdminUser(user: StoredUser): boolean {
 }
 
 /**
+ * Members may submit identity details for review, but only an administrator
+ * can verify them or change the review state.
+ */
+function sanitizeMemberVerification(incoming: unknown, existing: unknown): unknown {
+  if (isRecord(existing) && existing.status === "verified") return existing;
+  if (isRecord(incoming) && incoming.status === "pending") {
+    return { ...incoming, status: "pending", adminNote: undefined, reviewedAt: undefined };
+  }
+  return existing ?? incoming;
+}
+
+/**
  * Client snapshots can be stale, so merge user records under a row lock.
  * Existing credentials are preserved and new accounts from other browsers are
- * never dropped by an older snapshot. Members can only edit their own profile
- * and credit/debit another member's balance for internal transfers.
+ * never dropped by an older snapshot. Members can only edit non-financial
+ * fields on their own profile; balances and statuses are server-controlled.
  */
 async function persistUsers(data: unknown, actor: StoreActor): Promise<void> {
   const incoming = asStoredUsers(data);
@@ -76,11 +87,8 @@ async function persistUsers(data: unknown, actor: StoreActor): Promise<void> {
       matchedExisting.add(match.id);
 
       if (!isAdmin && match.id !== actor.requester.id) {
-        const preserved: StoredUser = { ...match };
-        if (typeof candidate.balance === "number" && Number.isFinite(candidate.balance)) {
-          preserved.balance = candidate.balance;
-        }
-        merged.push(preserved);
+        // Member snapshots include directory entries for other accounts; keep them untouched.
+        merged.push({ ...match });
         continue;
       }
 
@@ -93,7 +101,9 @@ async function persistUsers(data: unknown, actor: StoreActor): Promise<void> {
             role: match.role,
             status: match.status,
             accountNumber: match.accountNumber,
+            balance: match.balance,
             createdAt: match.createdAt,
+            verification: sanitizeMemberVerification(candidate.verification, match.verification),
           };
 
       if (typeof match.passwordHash === "string" && match.passwordHash) {
@@ -123,15 +133,13 @@ async function persistUsers(data: unknown, actor: StoreActor): Promise<void> {
 }
 
 /**
- * Members only receive the records they are allowed to see, so their writes are
- * merged by id: their own records are upserted while every other record that
- * already exists stays untouched.
+ * Members can submit new pending wallet requests, but assigned wallet addresses
+ * and review status are only written by administrators.
  */
-async function mergeOwnedCollection(
+async function mergePendingWalletRequests(
   storeKey: string,
   incoming: unknown[],
   requester: StoredUser,
-  owns: OwnsRecord,
 ): Promise<void> {
   await withTransaction(async (client) => {
     await client.query(
@@ -145,30 +153,23 @@ async function mergeOwnedCollection(
       [storeKey],
     );
     const existing = Array.isArray(result.rows[0]?.data) ? (result.rows[0].data as unknown[]) : [];
-    const incomingById = new Map<string, Record<string, unknown>>();
-    for (const item of incoming) {
-      if (isRecord(item) && typeof item.id === "string") incomingById.set(item.id, item);
-    }
-
     const existingIds = new Set(
       existing.filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.id === "string").map(
         (item) => item.id as string,
       ),
     );
-    const appliedIds = new Set<string>();
-    const merged = existing.map((item) => {
-      if (!isRecord(item) || typeof item.id !== "string") return item;
-      const replacement = incomingById.get(item.id);
-      if (!replacement) return item;
-      if (!owns(item, requester) || !owns(replacement, requester)) return item;
-      appliedIds.add(item.id);
-      return replacement;
-    });
 
-    for (const [id, item] of incomingById) {
-      if (appliedIds.has(id) || existingIds.has(id)) continue;
-      if (!owns(item, requester)) continue;
-      merged.push(item);
+    const merged = [...existing];
+    for (const item of incoming) {
+      if (!isRecord(item) || typeof item.id !== "string" || existingIds.has(item.id)) continue;
+      if (item.userId !== requester.id || item.status !== "pending") continue;
+      if (isRecord(item.wallets) && Object.keys(item.wallets).length > 0) continue;
+      const cryptos = Array.isArray(item.cryptos)
+        ? item.cryptos.filter((crypto): crypto is string => typeof crypto === "string")
+        : [];
+      if (cryptos.length === 0) continue;
+      merged.push({ ...item, userId: requester.id, cryptos, wallets: {}, status: "pending" });
+      existingIds.add(item.id);
     }
 
     await client.query(
@@ -259,7 +260,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const actor: StoreActor = { requester, isAdmin: isAdminUser(requester) };
-  const requesterAccount = typeof requester.accountNumber === "string" ? requester.accountNumber : "";
 
   try {
     if (req.method === "GET") {
@@ -293,12 +293,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(204).end();
       }
       if (!Array.isArray(data)) return res.status(400).json({ error: "Records must be an array" });
-      if (storeKey === "transactions") {
-        // Members can only create or update transactions sent from their own account.
-        await mergeOwnedCollection(storeKey, data, requester, (item) => item.fromAccount === requesterAccount);
-        return res.status(204).end();
-      }
-      await mergeOwnedCollection(storeKey, data, requester, (item) => item.userId === requester.id);
+      await mergePendingWalletRequests(storeKey, data, requester);
       return res.status(204).end();
     }
 
