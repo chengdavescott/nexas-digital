@@ -11,7 +11,7 @@ import {
   USERS_STORE_KEY,
   withTransaction,
   type StoredUser,
-} from "./_lib/users";
+} from "./_lib/users.js";
 
 /**
  * Client snapshots can be stale, so merge user records under a row lock.

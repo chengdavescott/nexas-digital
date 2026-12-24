@@ -10,7 +10,7 @@ import {
   verifyPassword,
   withTransaction,
   type StoredUser,
-} from "./_lib/users";
+} from "./_lib/users.js";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_PATTERN = /^\+?[0-9\s().-]{7,}$/;
