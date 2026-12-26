@@ -816,12 +816,13 @@ function findBrowserOnlyAccount(identifier: string, password: string): User | nu
   const normalized = identifier.trim().toLowerCase();
   const match = getUsers().find(
     (candidate) =>
+      typeof candidate.id === "string" &&
       candidate.id.startsWith("user-") &&
       candidate.role === "user" &&
       typeof candidate.password === "string" &&
       candidate.password === password &&
-      (candidate.email.trim().toLowerCase() === normalized ||
-        candidate.id.trim().toLowerCase() === normalized ||
+      ((typeof candidate.email === "string" && candidate.email.trim().toLowerCase() === normalized) ||
+        (typeof candidate.id === "string" && candidate.id.trim().toLowerCase() === normalized) ||
         (typeof candidate.accountNumber === "string" &&
           candidate.accountNumber.trim().toLowerCase() === normalized)),
   );
@@ -845,7 +846,8 @@ async function migrateBrowserOnlyAccount(identifier: string, password: string): 
   const index = users.findIndex(
     (candidate) =>
       candidate.id === local.id ||
-      candidate.email.trim().toLowerCase() === result.user.email.trim().toLowerCase(),
+      (typeof candidate.email === "string" &&
+        candidate.email.trim().toLowerCase() === result.user.email.trim().toLowerCase()),
   );
   if (index === -1) users.push(result.user);
   else users[index] = { ...result.user, password: undefined };
