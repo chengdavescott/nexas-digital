@@ -674,7 +674,7 @@ export const setSession = (u: User | null) =>
 
 type AuthResult =
   | { ok: true; user: User }
-  | { ok: false; error?: string; unavailable?: boolean };
+  | { ok: false; error?: string; unavailable?: boolean; status?: number };
 
 async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
   try {
@@ -693,6 +693,7 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
       }
       return {
         ok: false,
+        status: response.status,
         error:
           response.status >= 500
             ? "Secure account service is temporarily unavailable. Please try again shortly."
@@ -710,6 +711,7 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
     }
     return {
       ok: false,
+      status: response.status,
       error:
         payload?.error ??
         (response.status >= 500
@@ -810,6 +812,47 @@ export function login(identifier: string, password: string): User {
   return user;
 }
 
+function findBrowserOnlyAccount(identifier: string, password: string): User | null {
+  const normalized = identifier.trim().toLowerCase();
+  const match = getUsers().find(
+    (candidate) =>
+      candidate.id.startsWith("user-") &&
+      candidate.role === "user" &&
+      typeof candidate.password === "string" &&
+      candidate.password === password &&
+      (candidate.email.trim().toLowerCase() === normalized ||
+        candidate.id.trim().toLowerCase() === normalized ||
+        (typeof candidate.accountNumber === "string" &&
+          candidate.accountNumber.trim().toLowerCase() === normalized)),
+  );
+  return match ?? null;
+}
+
+/**
+ * Sign-ups created while the shared API was unreachable live only in this
+ * browser. Register them with the server so their owner can sign in again.
+ */
+async function migrateBrowserOnlyAccount(identifier: string, password: string): Promise<User | null> {
+  const local = findBrowserOnlyAccount(identifier, password);
+  if (!local) return null;
+
+  const profile = { ...local };
+  delete profile.password;
+  const result = await requestAuth({ action: "register", user: profile, password });
+  if (!result.ok) return null;
+
+  const users = getUsers();
+  const index = users.findIndex(
+    (candidate) =>
+      candidate.id === local.id ||
+      candidate.email.trim().toLowerCase() === result.user.email.trim().toLowerCase(),
+  );
+  if (index === -1) users.push(result.user);
+  else users[index] = { ...result.user, password: undefined };
+  write(K_USERS, users);
+  return result.user;
+}
+
 export async function loginWithStoreRefresh(identifier: string, password: string): Promise<User> {
   const result = await requestAuth({ action: "login", identifier, password });
   if (result.ok) {
@@ -818,6 +861,13 @@ export async function loginWithStoreRefresh(identifier: string, password: string
     return user;
   }
   if (!result.unavailable) {
+    if (result.status === 401) {
+      const migrated = await migrateBrowserOnlyAccount(identifier, password);
+      if (migrated) {
+        setSession(migrated);
+        return migrated;
+      }
+    }
     throw new Error(result.error ?? "Unable to sign in. Check your credentials and try again.");
   }
 
