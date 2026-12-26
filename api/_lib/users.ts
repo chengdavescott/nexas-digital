@@ -20,6 +20,28 @@ export const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3 })
   : null;
 
+let storeSchemaPromise: Promise<void> | null = null;
+
+export async function ensureStoreSchema(): Promise<void> {
+  if (!pool) throw new Error("DATABASE_URL is not configured");
+  if (!storeSchemaPromise) {
+    storeSchemaPromise = pool
+      .query(
+        `CREATE TABLE IF NOT EXISTS public.nexas_store (
+          store_key TEXT PRIMARY KEY,
+          data JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`,
+      )
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        storeSchemaPromise = null;
+        throw error;
+      });
+  }
+  await storeSchemaPromise;
+}
+
 export function asStoredUsers(value: unknown): StoredUser[] {
   if (!Array.isArray(value)) return [];
   return value.filter(
@@ -70,6 +92,7 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 export async function withTransaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
   if (!pool) throw new Error("DATABASE_URL is not configured");
+  await ensureStoreSchema();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
