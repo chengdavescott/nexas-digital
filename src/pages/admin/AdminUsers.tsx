@@ -3,7 +3,7 @@ import { Search, UserCheck, UserX, Eye, PlusCircle, MinusCircle, CreditCard, Tra
 import type { User } from "../../lib/store";
 import {
   money, getUsers, updateUser, deleteUser, getUserDeleteBlockReason, adminAdjust, issueVirtualCard, fullName, fmtDate,
-  userTransactions, userDeposits, assignedWallets, refreshStoreFromDatabase,
+  userTransactions, userDeposits, assignedWallets, refreshStoreFromDatabase, hasServerSession,
 } from "../../lib/store";
 import { SectionTitle, Field, inputCls, StatusBadge, EmptyState, Modal, PrimaryBtn, useToast } from "../../components/ui";
 import { TxRow } from "../../components/TxList";
@@ -14,6 +14,7 @@ export default function AdminUsers({ refreshAll }: { refreshAll: () => void }) {
   const [filter, setFilter] = useState("all");
   const [roleFilter, setRoleFilter] = useState<"user" | "admin" | "all">("user");
   const [userRecords, setUserRecords] = useState<User[]>(() => getUsers());
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [viewUser, setViewUser] = useState<User | null>(null);
   const [adjust, setAdjust] = useState<{ user: User; kind: "credit" | "debit" } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
@@ -39,11 +40,13 @@ export default function AdminUsers({ refreshAll }: { refreshAll: () => void }) {
   useEffect(() => {
     let mounted = true;
     const syncUsers = async () => {
-      try {
-      await refreshStoreFromDatabase();
-      if (mounted) setUserRecords(getUsers());
-      } catch {
-        // Keep the latest local snapshot visible while the shared store is unavailable.
+      const result = await refreshStoreFromDatabase();
+      if (!mounted) return;
+      if (result.ok) {
+        setSyncError(null);
+        setUserRecords(getUsers());
+      } else {
+        setSyncError(hasServerSession() ? result.error ?? "Unable to refresh accounts from the shared store." : null);
       }
     };
     void syncUsers();
@@ -53,6 +56,16 @@ export default function AdminUsers({ refreshAll }: { refreshAll: () => void }) {
       window.clearInterval(timer);
     };
   }, []);
+
+  const retrySync = async () => {
+    const result = await refreshStoreFromDatabase();
+    if (result.ok) {
+      setSyncError(null);
+      setUserRecords(getUsers());
+    } else {
+      setSyncError(hasServerSession() ? result.error ?? "Unable to refresh accounts from the shared store." : null);
+    }
+  };
 
   const toggleStatus = (u: User) => {
     const next = u.status === "active" ? "inactive" : "active";
@@ -72,6 +85,24 @@ export default function AdminUsers({ refreshAll }: { refreshAll: () => void }) {
         title={roleFilter === "admin" ? "Administrators" : roleFilter === "all" ? "Accounts" : "Users"}
         subtitle={`${users.length} ${accountLabel}${users.length === 1 ? "" : "s"}`}
       />
+
+      {syncError && (
+        <div
+          role="alert"
+          className="mb-5 flex flex-col gap-3 rounded-2xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span className="font-semibold">
+            Newly registered accounts may not be shown — {syncError}
+          </span>
+          <button
+            type="button"
+            onClick={() => { void retrySync(); }}
+            className="shrink-0 self-start rounded-lg border border-rose-300/40 px-3 py-1.5 text-xs font-bold text-rose-50 transition hover:bg-rose-500/20 sm:self-auto"
+          >
+            Retry sync
+          </button>
+        </div>
+      )}
 
       <div className="glass mb-5 flex flex-col gap-3 rounded-2xl p-4 lg:flex-row lg:items-center">
         <div className="relative flex-1">

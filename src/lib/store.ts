@@ -189,6 +189,11 @@ function setSessionToken(token: string | null) {
   else localStorage.removeItem(K_TOKEN);
 }
 
+/** True when the browser holds a token for the shared account API (not local demo mode). */
+export function hasServerSession(): boolean {
+  return Boolean(getSessionToken());
+}
+
 async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
   const storeKey = remoteKeyByLocalKey[key];
   if (!storeKey || typeof window === "undefined") return false;
@@ -220,7 +225,12 @@ async function fetchStoreFromDatabase() {
     throw new Error("Session expired. Please sign in again.");
   }
   if (!response.ok) throw new Error("Unable to load the shared store");
-  const entries = (await response.json() as { entries?: Array<{ storeKey: string; data: unknown }> }).entries ?? [];
+  const contentType = response.headers.get("content-type") ?? "";
+  const payload = contentType.includes("application/json")
+    ? await response.json().catch(() => null) as { entries?: Array<{ storeKey: string; data: unknown }> } | null
+    : null;
+  if (!payload) throw new Error("Unable to load the shared store");
+  const entries = payload.entries ?? [];
   const remoteKeys = new Set(entries.map((entry) => entry.storeKey));
   const deletedUserIds = new Set(read<string[]>(K_DELETED_USER_IDS, []));
   const remoteDeletedUserIds = entries.find((entry) => entry.storeKey === "deletedUserIds")?.data;
@@ -303,17 +313,25 @@ export function hydrateStoreFromDatabase() {
   return remoteHydrationPromise;
 }
 
+export type StoreRefreshResult = { ok: boolean; error?: string };
+
 /** Refreshes shared data so admin screens can see registrations from other browsers. */
-export async function refreshStoreFromDatabase() {
+export async function refreshStoreFromDatabase(): Promise<StoreRefreshResult> {
+  let result: StoreRefreshResult = { ok: true };
   try {
     await fetchStoreFromDatabase();
-  } catch {
+  } catch (error) {
     // Shared storage may be unavailable in local development. The local store
     // remains usable and initStore restores the built-in administrator account.
+    result = {
+      ok: false,
+      error: error instanceof Error ? error.message : "Unable to refresh the shared store.",
+    };
   } finally {
     initStore();
   }
   window.dispatchEvent(new Event("nexas-store-hydrated"));
+  return result;
 }
 
 // ── seed data (mirrors the original deployment) ────────────────
@@ -666,8 +684,21 @@ async function requestAuth(body: Record<string, unknown>): Promise<AuthResult> {
       body: JSON.stringify(body),
     });
     const contentType = response.headers.get("content-type") ?? "";
-    // Local Vite previews serve index.html for missing API routes.
-    if (!contentType.includes("application/json")) return { ok: false, unavailable: true };
+    // Local Vite previews answer missing API routes with a 404/405 or an app-shell
+    // page. A deployed API that crashes returns 5xx, which must surface as an error
+    // instead of silently creating a browser-only account.
+    if (!contentType.includes("application/json")) {
+      if (response.ok || response.status === 404 || response.status === 405) {
+        return { ok: false, unavailable: true };
+      }
+      return {
+        ok: false,
+        error:
+          response.status >= 500
+            ? "Secure account service is temporarily unavailable. Please try again shortly."
+            : "Unable to complete the account request.",
+      };
+    }
 
     const payload = (await response.json().catch(() => null)) as { user?: User; token?: string; error?: string } | null;
     if (response.ok && payload?.user) {
