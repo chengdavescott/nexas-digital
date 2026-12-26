@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   asStoredUsers,
   DELETED_USERS_STORE_KEY,
+  ensureStoreSchema,
   pool,
   USERS_STORE_KEY,
   type StoredUser,
@@ -86,6 +87,7 @@ export async function authenticateSession(token: string): Promise<StoredUser | n
   const claims = readClaims(token);
   if (!claims || !pool) return null;
 
+  await ensureStoreSchema();
   const result = await pool.query<{ storeKey: string; data: unknown }>(
     'SELECT store_key AS "storeKey", data FROM public.nexas_store WHERE store_key = ANY($1::text[])',
     [[USERS_STORE_KEY, DELETED_USERS_STORE_KEY]],
