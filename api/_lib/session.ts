@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
-  asStoredUsers,
   DELETED_USERS_STORE_KEY,
+  ensureSchema,
   pool,
   USERS_STORE_KEY,
   type StoredUser,
@@ -86,21 +86,50 @@ export async function authenticateSession(token: string): Promise<StoredUser | n
   const claims = readClaims(token);
   if (!claims || !pool) return null;
 
-  const result = await pool.query<{ storeKey: string; data: unknown }>(
-    'SELECT store_key AS "storeKey", data FROM public.nexas_store WHERE store_key = ANY($1::text[])',
-    [[USERS_STORE_KEY, DELETED_USERS_STORE_KEY]],
-  );
-  const usersRow = result.rows.find((row) => row.storeKey === USERS_STORE_KEY);
-  const deletedRow = result.rows.find((row) => row.storeKey === DELETED_USERS_STORE_KEY);
-  const deletedIds = new Set(
-    Array.isArray(deletedRow?.data)
-      ? deletedRow.data.filter((id): id is string => typeof id === "string")
-      : [],
+  await ensureSchema();
+  // Filter inside Postgres so a session check transfers one small row per
+  // request instead of the entire user document.
+  const result = await pool.query<{
+    id: string;
+    role: string | null;
+    accountNumber: string | null;
+    passwordHash: string | null;
+    password: string | null;
+  }>(
+    `SELECT user_entry->>'id' AS id,
+            user_entry->>'role' AS role,
+            user_entry->>'accountNumber' AS "accountNumber",
+            user_entry->>'passwordHash' AS "passwordHash",
+            user_entry->>'password' AS password
+       FROM public.nexas_store AS store,
+            LATERAL jsonb_array_elements(
+              CASE WHEN jsonb_typeof(store.data) = 'array' THEN store.data ELSE '[]'::jsonb END
+            ) AS user_entry
+      WHERE store.store_key = $1
+        AND user_entry->>'id' = $2
+        AND user_entry->>'status' = 'active'
+        AND NOT EXISTS (
+          SELECT 1
+            FROM public.nexas_store AS deleted
+           WHERE deleted.store_key = $3
+             AND jsonb_typeof(deleted.data) = 'array'
+             AND jsonb_exists(deleted.data, $2)
+        )
+      LIMIT 1`,
+    [USERS_STORE_KEY, claims.sub, DELETED_USERS_STORE_KEY],
   );
 
-  const user = asStoredUsers(usersRow?.data).find((candidate) => candidate.id === claims.sub);
-  if (!user || user.status !== "active" || deletedIds.has(user.id)) return null;
+  const row = result.rows[0];
+  if (!row) return null;
 
+  const user: StoredUser = {
+    id: row.id,
+    status: "active",
+    ...(row.role ? { role: row.role } : {}),
+    ...(row.accountNumber ? { accountNumber: row.accountNumber } : {}),
+    ...(row.passwordHash ? { passwordHash: row.passwordHash } : {}),
+    ...(row.password ? { password: row.password } : {}),
+  };
   const version = credentialVersion(user);
   if (!version || version !== claims.pwv) return null;
   return user;

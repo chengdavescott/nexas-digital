@@ -5,7 +5,7 @@ import {
   Bitcoin, ShieldCheck, User as UserIcon,
 } from "lucide-react";
 import PortalShell from "../../components/PortalShell";
-import { getSession, getUserById, refreshStoreFromDatabase, type User } from "../../lib/store";
+import { getSession, getUserById, refreshStoreFromDatabase, startStoreSync, type User } from "../../lib/store";
 import UserOverview from "./UserOverview";
 import UserTransfer from "./UserTransfer";
 import UserWire from "./UserWire";
@@ -45,10 +45,10 @@ export default function UserDashboard() {
     const onHydrated = () => refresh();
     const sync = () => { void refreshStoreFromDatabase().then(refresh); };
     window.addEventListener("nexas-store-hydrated", onHydrated);
-    const timer = window.setInterval(sync, 5000);
+    const stopSync = startStoreSync(sync);
     return () => {
       window.removeEventListener("nexas-store-hydrated", onHydrated);
-      window.clearInterval(timer);
+      stopSync();
     };
     /* eslint-disable-next-line */
   }, []);

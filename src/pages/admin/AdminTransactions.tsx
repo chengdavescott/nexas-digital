@@ -3,7 +3,7 @@ import { Search, Pencil, Trash2, CheckCircle2, ArrowUpDown } from "lucide-react"
 import type { Transaction } from "../../lib/store";
 import {
   money, getTransactions, updateTransaction, deleteTransaction, getUserByAccount, fullName,
-  fmtDate, refreshStoreFromDatabase,
+  fmtDate, refreshStoreFromDatabase, startStoreSync,
 } from "../../lib/store";
 import { SectionTitle, Field, inputCls, StatusBadge, EmptyState, Modal, PrimaryBtn, useToast } from "../../components/ui";
 import { AdminTxRow } from "../../components/TxList";
@@ -53,11 +53,10 @@ export default function AdminTransactions({ refreshAll }: { refreshAll: () => vo
         // Keep the latest local snapshot visible while the shared store is unavailable.
       }
     };
-    void syncTransactions();
-    const timer = window.setInterval(syncTransactions, 2000);
+    const stopSync = startStoreSync(syncTransactions);
     return () => {
       mounted = false;
-      window.clearInterval(timer);
+      stopSync();
     };
   }, []);
 
