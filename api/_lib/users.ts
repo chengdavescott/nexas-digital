@@ -20,6 +20,31 @@ export const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3 })
   : null;
 
+let schemaReady: Promise<void> | null = null;
+
+/** Create the shared store table on a fresh database; runs once per server instance. */
+export function ensureSchema(): Promise<void> {
+  if (!pool) return Promise.resolve();
+  if (!schemaReady) {
+    schemaReady = pool
+      .query(
+        `CREATE TABLE IF NOT EXISTS public.nexas_store (
+           store_key TEXT PRIMARY KEY,
+           data JSONB NOT NULL,
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+         );
+         CREATE INDEX IF NOT EXISTS idx_nexas_store_updated_at
+           ON public.nexas_store (updated_at DESC);`,
+      )
+      .then(() => undefined)
+      .catch((error) => {
+        schemaReady = null;
+        throw error;
+      });
+  }
+  return schemaReady;
+}
+
 export function asStoredUsers(value: unknown): StoredUser[] {
   if (!Array.isArray(value)) return [];
   return value.filter(
@@ -70,6 +95,7 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 export async function withTransaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
   if (!pool) throw new Error("DATABASE_URL is not configured");
+  await ensureSchema();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

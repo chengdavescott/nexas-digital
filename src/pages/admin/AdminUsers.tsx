@@ -3,7 +3,7 @@ import { Search, UserCheck, UserX, Eye, PlusCircle, MinusCircle, CreditCard, Tra
 import type { User } from "../../lib/store";
 import {
   money, getUsers, updateUser, deleteUser, getUserDeleteBlockReason, adminAdjust, issueVirtualCard, fullName, fmtDate,
-  userTransactions, userDeposits, assignedWallets, refreshStoreFromDatabase, hasServerSession,
+  userTransactions, userDeposits, assignedWallets, refreshStoreFromDatabase, startStoreSync, hasServerSession,
 } from "../../lib/store";
 import { SectionTitle, Field, inputCls, StatusBadge, EmptyState, Modal, PrimaryBtn, useToast } from "../../components/ui";
 import { TxRow } from "../../components/TxList";
@@ -49,11 +49,10 @@ export default function AdminUsers({ refreshAll }: { refreshAll: () => void }) {
         setSyncError(hasServerSession() ? result.error ?? "Unable to refresh accounts from the shared store." : null);
       }
     };
-    void syncUsers();
-    const timer = window.setInterval(syncUsers, 5000);
+    const stopSync = startStoreSync(syncUsers);
     return () => {
       mounted = false;
-      window.clearInterval(timer);
+      stopSync();
     };
   }, []);
 

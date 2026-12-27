@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, XCircle, Eye, FileText, ExternalLink, ShieldCheck } from "lucide-react";
 import type { User } from "../../lib/store";
-import { getUsers, reviewVerification, fullName, fmtDate, issueVirtualCard, refreshStoreFromDatabase } from "../../lib/store";
+import { getUsers, reviewVerification, fullName, fmtDate, issueVirtualCard, refreshStoreFromDatabase, startStoreSync } from "../../lib/store";
 import { SectionTitle, StatusBadge, EmptyState, Modal, PrimaryBtn, Field, inputCls, useToast } from "../../components/ui";
 
 export default function AdminVerifications({ refreshAll }: { refreshAll: () => void }) {
@@ -20,11 +20,10 @@ export default function AdminVerifications({ refreshAll }: { refreshAll: () => v
         // Keep the current list visible while the shared store is unavailable.
       }
     };
-    void syncVerifications();
-    const timer = window.setInterval(syncVerifications, 5000);
+    const stopSync = startStoreSync(syncVerifications);
     return () => {
       mounted = false;
-      window.clearInterval(timer);
+      stopSync();
     };
   }, []);
 

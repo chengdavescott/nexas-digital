@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import {
   asStoredUsers,
@@ -263,6 +264,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     if (req.method === "GET") {
+      // Polling clients revalidate cheaply: when no row changed since their last
+      // snapshot, answer 304 so the whole store is not transferred again.
+      const versionResult = await pool.query<{ version: string }>(
+        "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(updated_at))::text, 'empty') AS version FROM public.nexas_store",
+      );
+      const scope = createHash("sha256")
+        .update(`${requester.id}:${actor.isAdmin ? "admin" : "member"}`)
+        .digest("hex")
+        .slice(0, 12);
+      const etag = `"${versionResult.rows[0]?.version ?? "empty"}-${scope}"`;
+      res.setHeader("ETag", etag);
+      const ifNoneMatch = req.headers["if-none-match"];
+      if ((Array.isArray(ifNoneMatch) ? ifNoneMatch[0] : ifNoneMatch) === etag) {
+        return res.status(304).end();
+      }
+
       const result = await pool.query<{ storeKey: string; data: unknown }>(
         'SELECT store_key AS "storeKey", data FROM public.nexas_store ORDER BY store_key',
       );

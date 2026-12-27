@@ -175,6 +175,7 @@ const remoteKeyByLocalKey: Record<string, string> = {
 
 let remoteHydrated = false;
 let remoteHydrationPromise: Promise<void> | null = null;
+let remoteStoreEtag: string | null = null;
 
 function getSessionToken(): string | null {
   try {
@@ -185,6 +186,9 @@ function getSessionToken(): string | null {
 }
 
 function setSessionToken(token: string | null) {
+  // A different account sees a different slice of the store, so its cached
+  // snapshot version must not be reused.
+  remoteStoreEtag = null;
   if (token) localStorage.setItem(K_TOKEN, token);
   else localStorage.removeItem(K_TOKEN);
 }
@@ -211,12 +215,15 @@ async function persistStoreKey(key: string, data: unknown): Promise<boolean> {
   }
 }
 
-async function fetchStoreFromDatabase() {
+async function fetchStoreFromDatabase(): Promise<boolean> {
   const token = getSessionToken();
   if (!token) throw new Error("Sign in required to sync the shared store");
   const response = await fetch("/api/store", {
     cache: "no-store",
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(remoteStoreEtag ? { "If-None-Match": remoteStoreEtag } : {}),
+    },
   });
   if (response.status === 401) {
     // Token expired or was revoked (e.g. password changed elsewhere): drop the stale session.
@@ -224,7 +231,10 @@ async function fetchStoreFromDatabase() {
     localStorage.removeItem(K_SESSION);
     throw new Error("Session expired. Please sign in again.");
   }
+  if (response.status === 304) return false;
   if (!response.ok) throw new Error("Unable to load the shared store");
+  const etag = response.headers.get("etag");
+  if (etag) remoteStoreEtag = etag;
   const contentType = response.headers.get("content-type") ?? "";
   const payload = contentType.includes("application/json")
     ? await response.json().catch(() => null) as { entries?: Array<{ storeKey: string; data: unknown }> } | null
@@ -296,6 +306,7 @@ async function fetchStoreFromDatabase() {
       }
     }
   }
+  return true;
 }
 
 export function hydrateStoreFromDatabase() {
@@ -332,6 +343,32 @@ export async function refreshStoreFromDatabase(): Promise<StoreRefreshResult> {
   }
   window.dispatchEvent(new Event("nexas-store-hydrated"));
   return result;
+}
+
+const STORE_SYNC_INTERVAL_MS = 30_000;
+
+/**
+ * Runs `sync` immediately, then on a slow interval and whenever the tab becomes
+ * visible again. Hidden tabs stay idle: each sync reaches the database, and the
+ * Neon free plan metered 5 GB of transfer in a month when screens polled every
+ * few seconds.
+ */
+export function startStoreSync(sync: () => void | Promise<void>): () => void {
+  let active = true;
+  const run = () => {
+    if (active) void sync();
+  };
+  const runWhenVisible = () => {
+    if (document.visibilityState === "visible") run();
+  };
+  run();
+  const timer = window.setInterval(runWhenVisible, STORE_SYNC_INTERVAL_MS);
+  document.addEventListener("visibilitychange", runWhenVisible);
+  return () => {
+    active = false;
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", runWhenVisible);
+  };
 }
 
 // ── seed data (mirrors the original deployment) ────────────────
