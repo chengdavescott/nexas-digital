@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ShieldCheck, Upload, CheckCircle2, Clock, AlertTriangle, FileText, Camera, ExternalLink } from "lucide-react";
 import type { User, Verification } from "../../lib/store";
-import { COUNTRIES, fmtDate, submitVerification } from "../../lib/store";
+import { COUNTRIES, fetchVerificationDocuments, fmtDate, submitVerification } from "../../lib/store";
 import { SectionTitle, Field, inputCls, PrimaryBtn, StatusBadge, useToast } from "../../components/ui";
 
 const DOC_TYPES = [
@@ -48,11 +48,33 @@ export default function UserVerification({ user, refresh }: { user: User; refres
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [shouldLoadDocuments] = useState(
+    () => !(v.idDocumentImage || v.profilePhoto) && Boolean(v.hasIdDocument || v.hasProfilePhoto),
+  );
+  const [documentsRequested, setDocumentsRequested] = useState(false);
+
+  useEffect(() => {
+    if (!shouldLoadDocuments || documentsRequested) return;
+    let cancelled = false;
+    void fetchVerificationDocuments(user.id).then((documents) => {
+      if (cancelled) return;
+      if (documents?.idDocumentImage) {
+        setIdImage((current) => current || documents.idDocumentImage || "");
+      }
+      if (documents?.profilePhoto) {
+        setPhoto((current) => current || documents.profilePhoto || "");
+      }
+      setDocumentsRequested(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [documentsRequested, shouldLoadDocuments, user.id]);
 
   const pickFile = async (f: File | undefined, kind: "id" | "photo") => {
     if (!f) return;
-    if (f.size > 5 * 1024 * 1024) {
-      toast(kind === "id" ? "ID document must be under 5MB" : "Profile photo must be under 5MB", "error");
+    if (f.size > 3 * 1024 * 1024) {
+      toast(kind === "id" ? "ID document must be under 3MB" : "Profile photo must be under 3MB", "error");
       return;
     }
     if (kind === "photo" && !f.type.startsWith("image/")) {
@@ -230,7 +252,7 @@ export default function UserVerification({ user, refresh }: { user: User; refres
             <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-700 bg-black/20 px-4 py-6 text-center transition hover:border-sky-400/50">
               <Upload className="h-6 w-6 text-sky-300" />
               <p className="mt-2 text-[13px] font-bold text-slate-200">{idImage ? (idName || "Document attached — Click to replace") : "Upload passport, driver's license, or national ID"}</p>
-              <p className="mt-0.5 text-xs text-slate-500">JPG, PNG, WEBP or PDF (max 5MB)</p>
+              <p className="mt-0.5 text-xs text-slate-500">JPG, PNG, WEBP or PDF (max 3MB)</p>
               <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="hidden" onChange={(e) => pickFile(e.target.files?.[0], "id")} />
             </label>
             {idImage && idImage.startsWith("data:image") && (
