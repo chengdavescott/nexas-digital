@@ -11,6 +11,9 @@ import {
   saveUsers,
   toPublicUser,
   USERS_STORE_KEY,
+  VERIFICATION_DOCUMENT_KEY_PREFIX,
+  withPreservedVerificationMedia,
+  withoutVerificationMedia,
   withTransaction,
   type StoredUser,
 } from "./_lib/users.js";
@@ -69,6 +72,8 @@ async function persistUsers(data: unknown, actor: StoreActor): Promise<void> {
       const suppliedPassword = typeof candidate.password === "string" ? candidate.password : "";
       delete candidate.password;
       delete candidate.passwordHash;
+      // Uploaded ID files are stored separately by the verification-documents API.
+      candidate.verification = withoutVerificationMedia(candidate.verification);
 
       const match =
         activeExisting.find((user) => user.id === candidate.id) ??
@@ -106,6 +111,7 @@ async function persistUsers(data: unknown, actor: StoreActor): Promise<void> {
             createdAt: match.createdAt,
             verification: sanitizeMemberVerification(candidate.verification, match.verification),
           };
+      record.verification = withPreservedVerificationMedia(record.verification, match.verification);
 
       if (typeof match.passwordHash === "string" && match.passwordHash) {
         record.passwordHash = match.passwordHash;
@@ -267,7 +273,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Polling clients revalidate cheaply: when no row changed since their last
       // snapshot, answer 304 so the whole store is not transferred again.
       const versionResult = await pool.query<{ version: string }>(
-        "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(updated_at))::text, 'empty') AS version FROM public.nexas_store",
+        "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(updated_at))::text, 'empty') AS version FROM public.nexas_store WHERE store_key NOT LIKE $1",
+        [`${VERIFICATION_DOCUMENT_KEY_PREFIX}%`],
       );
       const scope = createHash("sha256")
         .update(`${requester.id}:${actor.isAdmin ? "admin" : "member"}`)
@@ -281,7 +288,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const result = await pool.query<{ storeKey: string; data: unknown }>(
-        'SELECT store_key AS "storeKey", data FROM public.nexas_store ORDER BY store_key',
+        'SELECT store_key AS "storeKey", data FROM public.nexas_store WHERE store_key NOT LIKE $1 ORDER BY store_key',
+        [`${VERIFICATION_DOCUMENT_KEY_PREFIX}%`],
       );
       let entries = result.rows.map((entry) =>
         entry.storeKey === USERS_STORE_KEY
@@ -295,6 +303,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { storeKey, data } = req.body ?? {};
     if (typeof storeKey !== "string" || !storeKey || data === undefined) {
       return res.status(400).json({ error: "storeKey and data are required" });
+    }
+    if (storeKey.startsWith(VERIFICATION_DOCUMENT_KEY_PREFIX)) {
+      return res.status(403).json({ error: "Verification documents are managed by the verification service" });
     }
 
     if (!actor.isAdmin) {

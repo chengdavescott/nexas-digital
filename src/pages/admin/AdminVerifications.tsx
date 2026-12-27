@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, XCircle, Eye, FileText, ExternalLink, ShieldCheck } from "lucide-react";
 import type { User } from "../../lib/store";
-import { getUsers, reviewVerification, fullName, fmtDate, issueVirtualCard, refreshStoreFromDatabase, startStoreSync } from "../../lib/store";
+import { fetchVerificationDocuments, getUsers, reviewVerification, fullName, fmtDate, issueVirtualCard, refreshStoreFromDatabase, startStoreSync } from "../../lib/store";
 import { SectionTitle, StatusBadge, EmptyState, Modal, PrimaryBtn, Field, inputCls, useToast } from "../../components/ui";
 
 export default function AdminVerifications({ refreshAll }: { refreshAll: () => void }) {
@@ -75,7 +75,7 @@ export default function AdminVerifications({ refreshAll }: { refreshAll: () => v
                   </div>
                   <StatusBadge status="pending" />
                 </div>
-                {!v.idDocumentImage && (
+                {!v.idDocumentImage && !v.hasIdDocument && (
                   <p className="mt-3 rounded-xl border border-rose-400/25 bg-rose-500/8 px-3.5 py-2 text-[13px] font-semibold text-rose-300">
                     Missing ID image — No ID document image was uploaded. Decline or ask the user to resubmit.
                   </p>
@@ -132,14 +132,44 @@ function ReviewModal({ user, onClose, onDone, onError }: { user: User; onClose: 
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState<"approve" | "decline" | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const isPdf = !!v.idDocumentImage?.startsWith("data:application/pdf");
-  const isImg = !!v.idDocumentImage?.startsWith("data:image");
+  const inlineDocuments = Boolean(v.idDocumentImage || v.profilePhoto);
+  const [documents, setDocuments] = useState<{ idDocumentImage?: string; profilePhoto?: string } | null>(
+    inlineDocuments ? { idDocumentImage: v.idDocumentImage, profilePhoto: v.profilePhoto } : null,
+  );
+  const [documentsLoading, setDocumentsLoading] = useState(!inlineDocuments && Boolean(v.hasIdDocument || v.hasProfilePhoto));
+  const [documentsFailed, setDocumentsFailed] = useState(false);
+
+  useEffect(() => {
+    if (documents || !documentsLoading) return;
+    let cancelled = false;
+    void fetchVerificationDocuments(user.id).then((result) => {
+      if (cancelled) return;
+      if (result) {
+        setDocuments({
+          idDocumentImage: result.idDocumentImage ?? undefined,
+          profilePhoto: result.profilePhoto ?? undefined,
+        });
+      } else {
+        setDocumentsFailed(true);
+      }
+      setDocumentsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [documents, documentsLoading, user.id]);
+
+  const idDocumentImage = documents?.idDocumentImage ?? "";
+  const profilePhoto = documents?.profilePhoto ?? "";
+  const isPdf = idDocumentImage.startsWith("data:application/pdf");
+  const isImg = idDocumentImage.startsWith("data:image");
   const readonly = v.status !== "pending";
 
   const decide = async (approve: boolean) => {
     if (!approve && !note.trim()) return onError("Review notes are required for decline");
+    if (approve && documentsLoading) return onError("Verification documents are still loading. Please try again in a moment.");
     if (approve && !checked) return onError("Please confirm you have reviewed the uploaded ID image first");
-    if (approve && !v.idDocumentImage) return onError("Missing ID image — decline and request a resubmission");
+    if (approve && !idDocumentImage) return onError("Missing ID image — decline and request a resubmission");
     setBusy(approve ? "approve" : "decline");
     try {
       await reviewVerification(user.id, approve, note.trim() || undefined);
@@ -178,7 +208,15 @@ function ReviewModal({ user, onClose, onDone, onError }: { user: User; onClose: 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
           <p className="mb-2 text-[13px] font-bold text-slate-300">Uploaded ID Image</p>
-          {!v.idDocumentImage ? (
+          {documentsLoading ? (
+            <div className="rounded-2xl border border-white/10 bg-black/25 px-4 py-8 text-center text-[13px] text-slate-400">
+              Loading verification documents...
+            </div>
+          ) : documentsFailed ? (
+            <div className="rounded-2xl border border-dashed border-rose-400/40 bg-rose-500/5 px-4 py-8 text-center text-[13px] font-semibold text-rose-300">
+              Unable to load the uploaded document right now. Close this window and try again.
+            </div>
+          ) : !idDocumentImage ? (
             <div className="rounded-2xl border border-dashed border-rose-400/40 bg-rose-500/5 px-4 py-8 text-center text-[13px] font-semibold text-rose-300">
               No ID image is available for this submission. You should decline and request a resubmission.
             </div>
@@ -186,13 +224,13 @@ function ReviewModal({ user, onClose, onDone, onError }: { user: User; onClose: 
             <div className="rounded-2xl border border-white/10 bg-black/25 p-4 text-sm text-slate-300">
               <p className="flex items-center gap-2 font-bold"><FileText className="h-4 w-4" /> PDF ID document uploaded</p>
               <p className="mt-1 text-xs text-slate-500">This file type opens best in a new tab.</p>
-              <a href={v.idDocumentImage} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/25">
+              <a href={idDocumentImage} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/25">
                 Open document <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </div>
           ) : isImg ? (
-            <button onClick={() => setPreview(v.idDocumentImage!)} className="group relative block w-full overflow-hidden rounded-2xl border border-white/10">
-              <img src={v.idDocumentImage} alt="Uploaded ID document" className="max-h-64 w-full object-contain bg-black" />
+            <button onClick={() => setPreview(idDocumentImage)} className="group relative block w-full overflow-hidden rounded-2xl border border-white/10">
+              <img src={idDocumentImage} alt="Uploaded ID document" className="max-h-64 w-full object-contain bg-black" />
               <span className="absolute inset-0 grid place-items-center bg-black/50 text-xs font-bold text-white opacity-0 transition group-hover:opacity-100">Click to open full document · View Full Size</span>
             </button>
           ) : (
@@ -201,10 +239,12 @@ function ReviewModal({ user, onClose, onDone, onError }: { user: User; onClose: 
         </div>
         <div>
           <p className="mb-2 text-[13px] font-bold text-slate-300">Uploaded profile photo</p>
-          {v.profilePhoto ? (
-            <button onClick={() => setPreview(v.profilePhoto!)} className="block overflow-hidden rounded-2xl border border-white/10">
-              <img src={v.profilePhoto} alt="Uploaded profile photo" className="h-40 w-40 object-cover" />
+          {profilePhoto ? (
+            <button onClick={() => setPreview(profilePhoto)} className="block overflow-hidden rounded-2xl border border-white/10">
+              <img src={profilePhoto} alt="Uploaded profile photo" className="h-40 w-40 object-cover" />
             </button>
+          ) : documentsLoading ? (
+            <div className="rounded-2xl border border-white/10 bg-black/25 px-4 py-8 text-center text-[13px] text-slate-400">Loading...</div>
           ) : (
             <div className="rounded-2xl border border-dashed border-slate-700 px-4 py-8 text-center text-[13px] text-slate-500">No profile photo</div>
           )}

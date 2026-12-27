@@ -32,6 +32,8 @@ export interface Verification {
   address?: Address;
   idDocumentImage?: string;
   profilePhoto?: string;
+  hasIdDocument?: boolean;
+  hasProfilePhoto?: boolean;
   submittedAt?: string;
   reviewedAt?: string;
   adminNote?: string;
@@ -1290,12 +1292,85 @@ export async function reviewDeposit(id: string, approve: boolean, adminNote?: st
 }
 
 // ── verification ──────────────────────────────────────────────
+export type VerificationDocuments = {
+  idDocumentImage?: string | null;
+  profilePhoto?: string | null;
+  hasIdDocument?: boolean;
+  hasProfilePhoto?: boolean;
+};
+
+/** Uploaded ID files are fetched on demand so store syncs stay small. */
+export async function fetchVerificationDocuments(userId: string): Promise<VerificationDocuments | null> {
+  const token = getSessionToken();
+  if (!token) return null;
+  try {
+    const response = await fetch(`/api/verification-documents?userId=${encodeURIComponent(userId)}`, {
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !contentType.includes("application/json")) return null;
+    return (await response.json().catch(() => null)) as VerificationDocuments | null;
+  } catch {
+    return null;
+  }
+}
+
+async function persistVerificationDocuments(
+  userId: string,
+  documents: Pick<Verification, "idDocumentImage" | "profilePhoto">,
+): Promise<boolean> {
+  const token = getSessionToken();
+  if (!token) return false;
+  try {
+    const response = await fetch("/api/verification-documents", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        userId,
+        idDocumentImage: documents.idDocumentImage,
+        profilePhoto: documents.profilePhoto,
+      }),
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !contentType.includes("application/json")) return false;
+    const payload = (await response.json().catch(() => null)) as { ok?: boolean } | null;
+    return payload?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function submitVerification(userId: string, v: Verification) {
   const u = getUserById(userId);
   if (!u) throw new Error("User not found");
-  const updated = updateUser(userId, {
-    verification: { ...v, status: "pending", submittedAt: new Date().toISOString(), adminNote: undefined, reviewedAt: undefined },
-  });
+
+  const { idDocumentImage, profilePhoto, ...details } = v;
+  // Local Vite previews have no shared API, so their demo flow keeps inline files.
+  const storedSeparately = hasServerSession() && Boolean(idDocumentImage || profilePhoto);
+  if (storedSeparately) {
+    if (!await persistVerificationDocuments(userId, { idDocumentImage, profilePhoto })) {
+      throw new Error("Your verification documents could not be uploaded. Please try again.");
+    }
+  }
+
+  const verification: Verification = {
+    ...details,
+    ...(storedSeparately
+      ? {
+          idDocumentImage: undefined,
+          profilePhoto: undefined,
+          hasIdDocument: Boolean(idDocumentImage),
+          hasProfilePhoto: Boolean(profilePhoto),
+        }
+      : { idDocumentImage, profilePhoto }),
+    status: "pending",
+    submittedAt: new Date().toISOString(),
+    adminNote: undefined,
+    reviewedAt: undefined,
+  };
+
+  const updated = updateUser(userId, { verification });
   if (!await persistStoreKey(K_USERS, getUsers())) {
     throw new Error("Your verification could not be saved to the shared account store. Please try again.");
   }

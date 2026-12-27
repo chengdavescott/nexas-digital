@@ -3,6 +3,16 @@ import { Pool, type PoolClient } from "pg";
 
 export const USERS_STORE_KEY = "users";
 export const DELETED_USERS_STORE_KEY = "deletedUserIds";
+export const VERIFICATION_DOCUMENT_KEY_PREFIX = "verificationDocument:";
+
+/** Each member's uploaded ID files live in their own row, never in the users document. */
+export function verificationDocumentKey(userId: string): string {
+  return `${VERIFICATION_DOCUMENT_KEY_PREFIX}${userId}`;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 const HASH_PREFIX = "scrypt";
 const HASH_KEY_LENGTH = 64;
@@ -64,7 +74,46 @@ export function toPublicUser(user: StoredUser): StoredUser {
   const safeUser = { ...user };
   delete safeUser.password;
   delete safeUser.passwordHash;
+  if (isRecord(safeUser.verification)) {
+    const verification = { ...safeUser.verification };
+    const hasIdDocument = Boolean(verification.idDocumentImage || verification.hasIdDocument);
+    const hasProfilePhoto = Boolean(verification.profilePhoto || verification.hasProfilePhoto);
+    delete verification.idDocumentImage;
+    delete verification.profilePhoto;
+    verification.hasIdDocument = hasIdDocument;
+    verification.hasProfilePhoto = hasProfilePhoto;
+    safeUser.verification = verification;
+  }
   return safeUser;
+}
+
+/**
+ * Uploaded files are only returned by the verification-documents API. Keeping them
+ * out of store snapshots stops each poll and profile save from re-transferring
+ * megabytes of base64 data.
+ */
+export function withoutVerificationMedia(verification: unknown): unknown {
+  if (!isRecord(verification)) return verification;
+  const next = { ...verification };
+  delete next.idDocumentImage;
+  delete next.profilePhoto;
+  return next;
+}
+
+/** Client snapshots never carry files, so keep the authoritative copy already stored. */
+export function withPreservedVerificationMedia(verification: unknown, existing: unknown): unknown {
+  const next = isRecord(verification) ? { ...verification } : {};
+  delete next.idDocumentImage;
+  delete next.profilePhoto;
+  if (isRecord(existing)) {
+    if (typeof existing.idDocumentImage === "string" && existing.idDocumentImage) {
+      next.idDocumentImage = existing.idDocumentImage;
+    }
+    if (typeof existing.profilePhoto === "string" && existing.profilePhoto) {
+      next.profilePhoto = existing.profilePhoto;
+    }
+  }
+  return next;
 }
 
 export function hashPassword(password: string): string {
